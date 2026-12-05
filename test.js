@@ -16,9 +16,33 @@ async function call(method, url, body, useJar = true) {
 const ok = async (...a) => { const r = await call(...a); assert.equal(r.status, 200, JSON.stringify(r.data)); return r.data; };
 let n = 0; const t = (name) => console.log(`ok ${++n} - ${name}`);
 
+// Runs in a child process started with KWENTAKO_OWNER_EMAIL and KWENTAKO_IP_HEADER set (see the last test group).
+async function envCheck() {
+  await new Promise((r) => publicServer.listen(0, '127.0.0.1', r));
+  const pub = 'http://127.0.0.1:' + publicServer.address().port;
+  const reg = async (root, email, headers = {}) => {
+    const r = await fetch(root + '/api/register', { method: 'POST', headers: Object.assign({ 'Content-Type': 'application/json' }, headers), body: JSON.stringify({ firm: 'Firm of ' + email, name: 'N', email, password: 'password123', agree: true }) });
+    const c = (r.headers.get('set-cookie') || '').split(';')[0];
+    return { status: r.status, me: await (await fetch(root + '/api/me', { headers: Object.assign({ cookie: c }, headers) })).json() };
+  };
+  const a = await reg(pub, 'early@test.ph', { 'CF-Connecting-IP': '198.51.100.20', 'X-Forwarded-For': '1.2.3.4, 10.0.0.1' });
+  assert.equal(a.me.user.is_owner, false);                       // with a pinned owner email, the first account is NOT the platform owner
+  assert.equal(a.me.seen_from, '198.51.100.20');                 // on the public side the visitor address comes from the named header
+  const b = await reg(pub, 'boss@test.ph', { 'CF-Connecting-IP': 'not an ip', 'X-Forwarded-For': '1.2.3.4, 10.0.0.1' });
+  assert.equal(b.me.user.is_owner, true);                        // the pinned email becomes the owner whenever it registers
+  assert.equal(b.me.seen_from, '10.0.0.1');                      // a malformed header value falls back to the proxy's own X-Forwarded-For entry
+  const c = await reg(pub, 'late@test.ph', { 'CF-Connecting-IP': '198.51.100.22' });
+  assert.equal(c.me.user.is_owner, false);                       // there is only ever one owner
+  const d = await reg(base, 'local@test.ph', { 'CF-Connecting-IP': '198.51.100.21' });
+  assert.equal(d.me.user.is_owner, false); assert.notEqual(d.me.seen_from, '198.51.100.21');   // the local port ignores visitor-supplied headers
+  console.log('env-check ok');
+  publicServer.close(); server.close(); db.close(); fs.rmSync(dir, { recursive: true, force: true });
+}
+
 (async () => {
   await new Promise((r) => server.listen(0, r));
   base = 'http://127.0.0.1:' + server.address().port;
+  if (process.argv[2] === 'env-check') return envCheck();
 
   // --- tax engine ---
   assert.equal(Tax.graduated(250000), 0);
@@ -341,6 +365,11 @@ let n = 0; const t = (name) => console.log(`ok ${++n} - ${name}`);
   assert.equal(w1.status, 401); assert.equal(w2.status, 401); assert.deepEqual(await w1.json(), await w2.json());
   publicServer.close();
   t('public door: Secure cookie, visitor address from the tunnel, eBIRForms connector closed, health check');
+
+  // --- optional settings for a cloud host: a pinned owner email, and the visitor address from the host's own header ---
+  const child = require('node:child_process').spawnSync(process.execPath, [__filename, 'env-check'], { env: Object.assign({}, process.env, { KWENTAKO_OWNER_EMAIL: ' Boss@Test.ph ', KWENTAKO_IP_HEADER: 'CF-Connecting-IP' }), encoding: 'utf8' });
+  assert.ok(child.status === 0 && /env-check ok/.test(child.stdout), 'env-check failed: ' + child.stdout + child.stderr);
+  t('cloud settings: pinned owner email, visitor address from the named header');
 
   console.log(`\nAll ${n} test groups passed.`);
   server.close(); db.close();

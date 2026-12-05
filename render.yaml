@@ -1,21 +1,26 @@
 # Render blueprint: one always-on web service with a permanent disk for the database.
-# Use it from the Render dashboard: New > Blueprint, then pick the GitHub repository that holds this file.
+# Deploy: https://render.com/deploy?repo=https://github.com/<owner>/<repo>   (or in the dashboard: New > Blueprint)
+# No "plan" line on purpose: Render then uses its smallest paid size, which is what a disk needs.
 services:
   - type: web
     name: kwentako
     runtime: docker
-    plan: starter # a disk needs a paid instance; the free one loses its files on every restart
+    region: singapore # closest to the Philippines; a region cannot be changed later
     healthCheckPath: /api/health
     disk:
       name: kwentako-data
       mountPath: /data
       sizeGB: 1
     envVars:
+      - key: PORT
+        value: "10000"
       - key: KWENTAKO_DATA
         value: /data
-      - key: KWENTAKO_SECURE # HTTPS host of its own: Secure cookies, HSTS, visitor address from the proxy
+      - key: KWENTAKO_SECURE # an HTTPS host of its own: Secure cookies, HSTS, visitor address from the proxy
         value: "1"
+      - key: KWENTAKO_IP_HEADER # Render sits behind Cloudflare, which reports the visitor's address in this header
+        value: cf-connecting-ip
       - key: TZ
         value: Asia/Manila
-      - key: KWENTAKO_GANAP_SECRET # webhook secret from the Ganap dashboard; can also be set in the Owner Console
+      - key: KWENTAKO_OWNER_EMAIL # the email YOU will register with; only that account becomes the platform owner
         sync: false

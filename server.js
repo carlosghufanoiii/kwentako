@@ -11,7 +11,7 @@ const Tax = require('./public/tax.js');
 // Dates (today, deadlines, plan expiry) follow Philippine time even when the host runs on UTC.
 if (!process.env.TZ) process.env.TZ = 'Asia/Manila';
 const PORT = Number(process.env.PORT) || 4620;
-const DATA = process.env.KWENTAKO_DATA || path.join(__dirname, 'data');
+const DATA = process.env.KWENTAKO_DATA || path.join(__dirname, 'data'); const OWNER_EMAIL = String(process.env.KWENTAKO_OWNER_EMAIL || '').trim().toLowerCase(), IP_HEADER = String(process.env.KWENTAKO_IP_HEADER || '').trim().toLowerCase(); // optional: the only email that may become platform owner; a header the host's own edge sets with the visitor's address
 fs.mkdirSync(DATA, { recursive: true });
 const db = new DatabaseSync(path.join(DATA, 'kwentako.db'));
 db.exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;');
@@ -462,8 +462,8 @@ function startSession(req, res, userId) {
 // The visitor's address. On the public side every socket comes from the proxy or tunnel,
 // so the last X-Forwarded-For entry, the one the proxy itself added, is used instead.
 function clientIp(req) {
-  const xf = isPublic(req) ? String(req.headers['x-forwarded-for'] || '').split(',').map((s) => s.trim()).filter(Boolean) : [];
-  return xf.length ? xf[xf.length - 1] : req.socket.remoteAddress;
+  const named = isPublic(req) && IP_HEADER ? String(req.headers[IP_HEADER] || '').trim() : '', xf = isPublic(req) ? String(req.headers['x-forwarded-for'] || '').split(',').map((s) => s.trim()).filter(Boolean) : [];
+  return /^[0-9a-fA-F:.]{3,45}$/.test(named) ? named : xf.length ? xf[xf.length - 1] : req.socket.remoteAddress; // e.g. cf-connecting-ip where the host sits behind Cloudflare
 }
 const handle = async (req, res) => {
   let url;
@@ -522,7 +522,7 @@ route('POST', '/api/register', ({ body, res, req }) => {
   if (!body.agree) bad('Please agree to the Terms of Service and the Privacy Policy');
   if (get('SELECT 1 FROM users WHERE email=?', email)) bad('That email is already registered');
   const uid = tx(() => {
-    const first = !get('SELECT 1 FROM users LIMIT 1');
+    const first = OWNER_EMAIL ? email === OWNER_EMAIL && !get('SELECT 1 FROM users WHERE is_owner=1') : !get('SELECT 1 FROM users LIMIT 1'); // platform owner: the pinned email if one is set, else the first account ever
     const fid = run('INSERT INTO firms(name,created_at) VALUES(?,?)', firmName, now()).lastInsertRowid;
     return Number(run('INSERT INTO users(firm_id,email,name,pass,role,is_owner,created_at,agreed_at) VALUES(?,?,?,?,?,?,?,?)', fid, email, name, hashPass(pw), 'admin', first ? 1 : 0, now(), now()).lastInsertRowid);
   });
@@ -544,11 +544,11 @@ route('POST', '/api/logout', ({ req, res }) => {
   if (tok) run('DELETE FROM sessions WHERE token=?', sha(tok));
   res.setHeader('Set-Cookie', 'kk_sid=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0');
 }, { public: true });
-route('GET', '/api/me', ({ user, firm }) => {
+route('GET', '/api/me', ({ user, firm, req }) => {
   const plan = planOf(firm);
   return { user: { id: user.id, name: user.name, email: user.email, role: user.role, is_owner: !!user.is_owner },
     firm: { id: firm.id, name: firm.name, plan: plan.key, plan_name: plan.name, plan_expires: plan.key === 'free' ? null : firm.plan_expires },
-    limits: { clients: plan.clients, users: plan.users, tx: plan.tx }, features: plan.features, usage: usage(firm.id) };
+    limits: { clients: plan.clients, users: plan.users, tx: plan.tx }, features: plan.features, usage: usage(firm.id), seen_from: clientIp(req) };
 });
 
 /* ---------- team ---------- */

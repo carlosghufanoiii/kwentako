@@ -57,7 +57,7 @@ Pwede ring i-set nang mano-mano ng owner ang plan ng kahit anong firm ("Set plan
 
 **eBIRForms connector**
 - Binabasa ang naka-install na Offline eBIRForms Package sa `C:\eBIRForms` (ibang folder: `set KWENTAKO_EBIR=...`).
-- Kinukuha roon ang opisyal na ATC codes ng 1601-EQ (para sa dropdown ng purchases) at listahan ng RDO (para sa check ng client profile). May kopya sa `data/ebir-ref.json` para gumana kahit sa PC na walang eBIRForms.
+- Kinukuha roon ang opisyal na ATC codes ng 1601-EQ (para sa dropdown ng purchases) at listahan ng RDO (para sa check ng client profile). May kopya sa `ebir-ref.json` (katabi ng `server.js`) para gumana kahit sa PC o cloud host na walang eBIRForms.
 - Filing Center: status ng eBIRForms, bilang ng profiles at saved forms, at "Open eBIRForms" button. Gumagana lang ang button kapag binuksan ang KwentaKo sa mismong PC (localhost), hindi sa tunnel o ibang device.
 - Wala pang "Send to eBIRForms" (pag-prefill ng form): kailangan muna ng totoong naka-save na form mula sa eBIRForms para makuha ang field names. Naka-encrypt ang mga form sa loob ng `BIRForms.exe`, kaya hindi ito mababasa nang direkta.
 - Hindi kasama sa KwentaKo ang installer ng eBIRForms; pag-aari ito ng BIR at dina-download sa bir.gov.ph.
@@ -79,11 +79,12 @@ Lahat ng rate at table ay nasa `public/tax.js` (TRAIN 2023+, CREATE, EOPT, RR 11
 ## Mga limitasyon sa ngayon
 
 - Calendar year lang ang income tax at compliance calendar (walang fiscal year).
-- Ang mga deadline ay regular na BIR calendar (manual/eBIRForms); walang eFPS staggered dates at walang paglipat kapag weekend o holiday.
-- Ang 2307 ay data sheet, hindi ang opisyal na BIR form layout. Walang DAT file export para sa RELIEF/Alphalist.
-- Walang full payroll register (calculator lang bawat empleyado), walang inventory module, walang bank reconciliation.
-- Walang password reset o email verification; walang online payment gateway (GCash reference + manual approval).
-- Lokal pa lang; hindi pa naka-deploy sa internet.
+- Ang mga deadline ay regular na BIR calendar (manual/eBIRForms); walang eFPS staggered dates. Inililipat sa Lunes ang tumatapat sa Sabado o Linggo, pero hindi pa kasama ang holidays at BIR extensions.
+- Ang 2307 ay data sheet, hindi ang opisyal na BIR form layout. Walang DAT export para sa taunang Alphalist (1604-C at 1604-E); deadline lang nila ang nasa tracker.
+- Walang full payroll register (calculator lang bawat empleyado) kaya walang 1601-C worksheet, at walang inventory module.
+- Walang sariling "forgot password" sa email at walang email verification: ang firm admin o ang owner ang nagre-reset ng password.
+- Ang online payment sa Ganap ay hindi pa nasusubok sa totoong bayad; laging gumagana ang GCash reference + manual approval.
+- Isang server at isang SQLite file lang ang takbo nito (walang maraming instance). Sa cloud, kailangan ng persistent disk; tingnan ang "Pag-deploy".
 
 ## Mga ad (reels at explainer)
 
@@ -170,14 +171,23 @@ Libre at agad-agad, pero online lang habang bukas ang PC at tumatakbo ang server
 
 Paano ito ligtas: ang mga bisita mula sa internet ay pumapasok sa hiwalay na "public door" (`KWENTAKO_PUBLIC_PORT`, port 4630, loopback lang). Sa pintong iyon: Secure ang cookie, ang tunay na IP ng bisita ang binibilang sa limit ng sign-up at login, at sarado ang eBIRForms connector, kaya walang makakakita o makakapagbukas ng anuman sa PC. Ang `http://localhost:4620` ay gaya ng dati.
 
-Log ng server: `datalogsserver.log`.
+Log ng server: `data/logs/server.log`.
 
 ### B. Cloud host (Render, Railway, Fly.io o VPS)
 
 Para sa tuloy-tuloy na serbisyo kahit patay ang PC. Kailangan ng **Node 24** at **persistent disk**. Hindi puwede sa Vercel o anumang serverless dahil SQLite file ang database.
 
-- May `Dockerfile` at `render.yaml` na sa repo. Sa Render: **New > Blueprint**, piliin ang GitHub repo. Isang web service ito na may 1 GB na permanenteng disk sa `/data` (kailangan ng bayad na instance para sa disk).
-- Para dalhin ang kasalukuyang data: kopyahin ang pinakabagong file sa `dataackups` papunta sa disk ng host bilang `/data/kwentako.db` habang nakahinto ang server doon.
+May `Dockerfile` at `render.yaml` na sa repo. Mga hakbang sa Render:
+
+1. Buksan ang `https://render.com/deploy?repo=https://github.com/<user>/<repo>` at mag-sign in gamit ang GitHub. Para sa private repo, bigyan ng access ang Render GitHub App sa repo na ito.
+2. Sa `KWENTAKO_OWNER_EMAIL`, ilagay ang email na gagamitin mo sa pag-register. Ang account lang na iyon ang magiging platform owner.
+3. I-apply ang Blueprint. Isang web service ito sa Singapore na may 1 GB na permanenteng disk sa `/data` (kailangan ng bayad na instance para sa disk).
+
+Tandaan:
+
+- Bawat push sa `main` ay kusang dine-deploy ng Render. Dahil may disk, ilang segundong offline ang site sa bawat deploy.
+- Backup: araw-araw na kopya sa `/data/backups` (14 na araw), at may sariling araw-araw na snapshot ng disk ang Render (7 araw).
+- Para dalhin ang data mula sa PC: kopyahin ang pinakabagong file sa `data/backups` papunta sa disk ng host bilang `/data/kwentako.db` habang nakahinto ang server doon (sa Render: `scp`, gamit ang SSH key na naka-save sa account mo).
 
 ### Mga environment variable
 
@@ -187,6 +197,8 @@ Para sa tuloy-tuloy na serbisyo kahit patay ang PC. Kailangan ng **Node 24** at 
 | `KWENTAKO_DATA` | path, hal. `/data` | dito ang database, backups at logs; sa cloud dapat persistent disk ito, kung hindi mabubura ang lahat sa bawat deploy |
 | `KWENTAKO_PUBLIC_PORT` | hal. `4630` | (PC) pangalawang pinto para sa HTTPS tunnel; loopback lang |
 | `KWENTAKO_SECURE` | `1` | (cloud) buong server ay nasa likod ng HTTPS: Secure cookie, HSTS, IP ng bisita mula sa proxy |
+| `KWENTAKO_OWNER_EMAIL` | email mo | (cloud) ang account lang na may email na ito ang nagiging platform owner; kapag wala ito, ang unang account |
+| `KWENTAKO_IP_HEADER` | hal. `cf-connecting-ip` | (cloud) header na inilalagay ng host na may tunay na IP ng bisita; sa Render ay `cf-connecting-ip` |
 | `KWENTAKO_GANAP_SECRET` | webhook secret mula sa Ganap | awtomatikong Pro (puwede ring ilagay sa Owner Console) |
 | `TZ` | default `Asia/Manila` | Philippine time ang petsa, deadlines at plan expiry kahit UTC ang host |
 
@@ -194,7 +206,7 @@ Health check: `GET /api/health` → `{"ok":true,"db":true}`.
 
 ### Pagkatapos mag-online
 
-1. Sa bagong database, **ikaw ang unang mag-register**: ang unang account ang nagiging platform owner (Owner Console).
+1. Sa bagong database, mag-register gamit ang email na inilagay mo sa `KWENTAKO_OWNER_EMAIL`: iyon ang nagiging platform owner (Owner Console). Kapag walang `KWENTAKO_OWNER_EMAIL`, ang unang account ang owner, kaya ikaw dapat ang unang mag-register.
 2. Sa Owner Console: punan ang GCash details at ang Operator details (lumalabas ang mga ito sa Terms at Privacy pages).
 3. Sa Ganap: ituro ang webhook sa `https://<address>/api/ganap/webhook` at i-save ang webhook secret sa Owner Console.
 4. Kopyahin ang `data/backups` sa ibang lugar paminsan-minsan (ibang drive o cloud).
