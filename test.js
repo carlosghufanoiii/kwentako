@@ -695,8 +695,8 @@ async function envCheck() {
   const co1 = await OK('POST', '/api/billing/ganap', { plan: 'pro', months: 12 }, g1.c);
   assert.equal(co1.url, 'https://ganap.net/pay/GREF1');
   const sent = gReq[0].b;
-  assert.ok(gReq[0].sigOk); assert.equal(sent.projectUuid, '67007607-3a11-40e9-86e3-c20a437d3ef0'); assert.equal(sent.amount, 4990);
-  assert.equal(sent.customerEmail, g1.email); assert.equal(sent.externalReference, sent.idempotencyKey); assert.equal(sent.metadata.firm_id, g1id); assert.match(sent.returnUrl, /\/#\/billing$/);
+  assert.ok(gReq[0].sigOk); assert.equal(sent.projectUuid, '36a183d7-8889-4bc9-8491-4b660f5e54bc'); assert.equal(sent.amount, 4990);
+  assert.equal(sent.customerEmail, g1.email); assert.equal(sent.externalReference, sent.idempotencyKey); assert.equal(sent.metadata.firm_id, g1id); assert.match(sent.successRedirectUrl, /\/#\/billing$/);
   assert.equal((await OK('POST', '/api/billing/ganap', { plan: 'pro', months: 12 }, g1.c)).url, co1.url); // the same choice again: same page, no second payment
   assert.equal(gReq.length, 1);
   assert.equal((await OK('POST', '/api/billing/ganap/check', {}, g1.c)).status, 'pending');
@@ -731,7 +731,7 @@ async function envCheck() {
   await OK('PUT', '/api/owner/settings', { ganap_project: ' 11111111-2222-3333-4444-555555555555 ' }, own);
   await OK('POST', '/api/billing/ganap', { plan: 'pro', months: 3 }, g3.c);
   assert.equal(gReq[gReq.length - 1].b.projectUuid, '11111111-2222-3333-4444-555555555555');
-  await OK('PUT', '/api/owner/settings', { ganap_project: '67007607-3a11-40e9-86e3-c20a437d3ef0' }, own);
+  await OK('PUT', '/api/owner/settings', { ganap_project: '36a183d7-8889-4bc9-8491-4b660f5e54bc' }, own);
   assert.equal((await H('POST', '/api/billing/ganap', { plan: 'free', months: 1 }, g3.c)).status, 400);
   fakeGanap.close();
   process.env.KWENTAKO_GANAP_API = 'http://127.0.0.1:9';                            // Ganap cannot be reached

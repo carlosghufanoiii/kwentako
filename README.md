@@ -109,11 +109,11 @@ Walang ffmpeg: ang Edge mismo ang nag-e-encode (WebCodecs) at `mp4-muxer` ang na
 
 ## Online payment sa Ganap (awtomatikong plan)
 
-Gumagamit ng **Webhook** project sa Ganap (walang sariling payment page; ang KwentaKo ang gumagawa ng checkout).
+Gumagamit ng **Portal** project sa Ganap ("Magia Payment"): ang KwentaKo ang gumagawa ng checkout, at sa branded page ng Ganap (QR Ph) nagbabayad ang customer. Pagkabayad, ibinabalik siya ng Ganap sa Plan & Billing (`successRedirectUrl`).
 
 1. Dapat naka-deploy ang KwentaKo sa public HTTPS. Hindi aabot ang abiso ng Ganap sa `localhost`.
 2. Sa Ganap webhook project: **Endpoint URL** = `https://<domain mo>/api/ganap/webhook` (hal. `https://kwentako.magia.ph/api/ganap/webhook`).
-3. Sa Owner Console, "Ganap online payments": ilagay ang **Project UUID** (default na ang UUID ng "Kwentako" project) at ang **Secret key**, tapos i-Save. O itakda sa server ang `KWENTAKO_GANAP_SECRET` (at `KWENTAKO_GANAP_PROJECT` kung iba ang project). Hindi na ibinabalik ng server ang secret kapag na-save.
+3. Sa Owner Console, "Ganap online payments": ilagay ang **Project UUID** (default na ang UUID ng "Magia Payment" portal project) at ang **Secret key**, tapos i-Save. O itakda sa server ang `KWENTAKO_GANAP_SECRET` (at `KWENTAKO_GANAP_PROJECT` kung iba ang project). Hindi na ibinabalik ng server ang secret kapag na-save.
 4. Sa Plan & Billing ng customer, sa ilalim ng bawat plan, may **"Pay ₱… online"** para sa napiling term (1, 3 o 12 buwan).
 
 Paano gumagana:
@@ -206,8 +206,8 @@ Tandaan:
 | `KWENTAKO_SECURE` | `1` | (cloud) buong server ay nasa likod ng HTTPS: Secure cookie, HSTS, IP ng bisita mula sa proxy |
 | `KWENTAKO_OWNER_EMAIL` | email mo | (cloud) ang account lang na may email na ito ang nagiging platform owner; kapag wala ito, ang unang account |
 | `KWENTAKO_IP_HEADER` | hal. `cf-connecting-ip` | (cloud) header na inilalagay ng host na may tunay na IP ng bisita; sa Render ay `cf-connecting-ip` |
-| `KWENTAKO_GANAP_SECRET` | secret key ng Ganap webhook project | online payment na kusang nag-a-activate ng plan (puwede ring ilagay sa Owner Console) |
-| `KWENTAKO_GANAP_PROJECT` | UUID ng Ganap webhook project | kapag iba sa naka-default na "Kwentako" project (puwede ring ilagay sa Owner Console) |
+| `KWENTAKO_GANAP_SECRET` | signing secret ng Ganap project | online payment na kusang nag-a-activate ng plan (puwede ring ilagay sa Owner Console) |
+| `KWENTAKO_GANAP_PROJECT` | UUID ng Ganap project | kapag iba sa naka-default na "Magia Payment" project (puwede ring ilagay sa Owner Console) |
 | `KWENTAKO_TURNSTILE_SITEKEY` | Site Key mula sa Cloudflare Turnstile | (cloud) "I am human" check sa sign-up at sign-in; kailangan kasama ang secret |
 | `KWENTAKO_TURNSTILE_SECRET` | Secret Key mula sa Cloudflare Turnstile | (cloud) sinusuri ng server ang check; kapag walang dalawang key, walang captcha |
 | `TZ` | default `Asia/Manila` | Philippine time ang petsa, deadlines at plan expiry kahit UTC ang host |

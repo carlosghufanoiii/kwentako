@@ -1216,7 +1216,7 @@ route('PUT', '/api/owner/settings', ({ body }) => {
   if (str(body.ganap_secret, 200)) run('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', 'ganap_secret', str(body.ganap_secret, 200));
   if (body.ganap_project !== undefined) {
     body.ganap_project = String(body.ganap_project).trim().toLowerCase();
-    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(body.ganap_project)) bad('The Ganap project UUID looks like 67007607-3a11-40e9-86e3-c20a437d3ef0 (on the project page in Ganap)');
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(body.ganap_project)) bad('The Ganap project UUID looks like 36a183d7-8889-4bc9-8491-4b660f5e54bc (on the project page in Ganap)');
   }
   for (const k of ['gcash_number', 'gcash_name', 'pay_note', 'ganap_project', 'legal_name', 'legal_address', 'legal_email', 'legal_dpo']) if (body[k] !== undefined) run('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', k, str(body[k], 300));
 }, { owner: true });
@@ -1357,8 +1357,8 @@ route('DELETE', '/api/c/:cid/recon/:id', ({ client, firm, params }) => tx(() => 
 /* ---------- Ganap (ganap.net) online payments: a signed webhook activates the plan automatically ---------- */
 db.exec('CREATE TABLE IF NOT EXISTS ganap_events(ref TEXT PRIMARY KEY, amount INTEGER NOT NULL, email TEXT, name TEXT, status TEXT NOT NULL, firm_id INTEGER, detail TEXT, created_at TEXT NOT NULL)');
 const ganapSecret = () => process.env.KWENTAKO_GANAP_SECRET || setting('ganap_secret');
-// The "KwentaKo" webhook project in the operator's Ganap account. Not a secret: it travels in every checkout.
-const ganapProject = () => String(process.env.KWENTAKO_GANAP_PROJECT || setting('ganap_project', '67007607-3a11-40e9-86e3-c20a437d3ef0')).trim();
+// The "Magia Payment" portal project in the operator's Ganap account. Not a secret: it travels in every checkout.
+const ganapProject = () => String(process.env.KWENTAKO_GANAP_PROJECT || setting('ganap_project', '36a183d7-8889-4bc9-8491-4b660f5e54bc')).trim();
 const ganapReady = () => !!(ganapSecret() && ganapProject());
 const ganapApi = () => String(process.env.KWENTAKO_GANAP_API || 'https://convex-top-api.ganap.net').replace(/\/+$/, ''); // changed only by the tests
 db.exec("CREATE TABLE IF NOT EXISTS ganap_checkouts(id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE, firm_id INTEGER NOT NULL REFERENCES firms(id) ON DELETE CASCADE, plan TEXT NOT NULL, months INTEGER NOT NULL, amount INTEGER NOT NULL, ref TEXT, url TEXT, status TEXT NOT NULL DEFAULT 'open', created_at TEXT NOT NULL)");
@@ -1405,7 +1405,7 @@ route('POST', '/api/billing/ganap', async ({ firm, user, body, req }) => {
   run('INSERT INTO ganap_checkouts(id,key,firm_id,plan,months,amount,created_at) VALUES(?,?,?,?,?,?,?)', id, key, firm.id, body.plan, months, amount, now());
   const host = String(req.headers.host || '').replace(/[^a-z0-9.:-]/gi, '');
   const r = await ganapCall('/v1/checkout', { projectUuid: ganapProject(), amount: amount / 100, idempotencyKey: key, customerName: user.name, customerEmail: user.email,
-    externalReference: key, metadata: { firm_id: firm.id, plan: body.plan, months }, returnUrl: host ? `${isPublic(req) ? 'https' : 'http'}://${host}/#/billing` : undefined });
+    externalReference: key, metadata: { firm_id: firm.id, plan: body.plan, months }, successRedirectUrl: host ? `${isPublic(req) ? 'https' : 'http'}://${host}/#/billing` : undefined });
   const ref = str(r.referenceNumber, 80), given = str(r.redirectUrl, 1000);
   // in Ganap's test mode the answer is "GANAP-TEST-DO-NOT-PAY:<ref>" and the payment is simulated on Ganap's own pay page
   const url = /^https:\/\//i.test(given) ? given : ref ? 'https://ganap.net/pay/' + encodeURIComponent(ref) : '';
