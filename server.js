@@ -1141,7 +1141,6 @@ route('GET', '/api/deadlines', ({ firm }) => {
 /* ---------- billing ---------- */
 route('GET', '/api/billing', ({ firm }) => ({
   plans: PLANS, terms: TERMS, gcash: { number: setting('gcash_number'), name: setting('gcash_name'), note: setting('pay_note') },
-  ganap: ganapReady() ? { online: true } : null,
   payments: all('SELECT * FROM billing WHERE firm_id=? ORDER BY id DESC LIMIT 30', firm.id).map((b) => Object.assign(b, { amount: P(b.amount) })),
 }));
 route('POST', '/api/billing/pay', ({ firm, body }) => {
@@ -1156,9 +1155,9 @@ route('POST', '/api/billing/pay', ({ firm, body }) => {
 }, { admin: true });
 // One payment buys one plan term. References are compared without spaces, dashes or letter case.
 const refKey = (s) => String(s || '').replace(/[^0-9a-z]/gi, '').toUpperCase();
-function refCount(key, exceptBillingId = 0) { // payments that already carry this reference: waiting, approved, archived, or received through Ganap
+function refCount(key, exceptBillingId = 0) { // payments that already carry this reference: waiting, approved, or archived
   return all("SELECT ref_no FROM billing WHERE status IN ('pending','approved') AND id<>?", exceptBillingId).filter((b) => refKey(b.ref_no) === key).length
-    + all('SELECT ref_no FROM billing_archive').filter((b) => refKey(b.ref_no) === key).length + all('SELECT ref FROM ganap_events').filter((e) => refKey(e.ref) === key).length;
+    + all('SELECT ref_no FROM billing_archive').filter((b) => refKey(b.ref_no) === key).length;
 }
 // Approved payments of firms that later deleted their account. The operator's own income records must outlive the customer's data.
 db.exec('CREATE TABLE IF NOT EXISTS billing_archive(id INTEGER PRIMARY KEY, firm_name TEXT, plan TEXT NOT NULL, months INTEGER NOT NULL, amount INTEGER NOT NULL, ref_no TEXT, note TEXT, created_at TEXT, decided_at TEXT, deleted_at TEXT NOT NULL)');
@@ -1181,11 +1180,10 @@ function activate(firmId, plan, months) {
 }
 route('GET', '/api/owner', () => {
   const seen = new Map(); // how many payments carry each reference, so a repeat stands out before it is approved
-  for (const b of all('SELECT ref_no FROM billing').concat(all('SELECT ref_no FROM billing_archive'), all('SELECT ref ref_no FROM ganap_events'))) { const k = refKey(b.ref_no); seen.set(k, (seen.get(k) || 0) + 1); }
-  const pay = (b) => Object.assign(b, { amount: P(b.amount), repeat: b.note && b.note.startsWith('Ganap') ? false : seen.get(refKey(b.ref_no)) > 1 });
+  for (const b of all('SELECT ref_no FROM billing').concat(all('SELECT ref_no FROM billing_archive'))) { const k = refKey(b.ref_no); seen.set(k, (seen.get(k) || 0) + 1); }
+  const pay = (b) => Object.assign(b, { amount: P(b.amount), repeat: seen.get(refKey(b.ref_no)) > 1 });
   return {
-    settings: { gcash_number: setting('gcash_number'), gcash_name: setting('gcash_name'), pay_note: setting('pay_note'), ganap_project: ganapProject(), legal_name: setting('legal_name', 'MAGIA Philippines'), legal_address: setting('legal_address'), legal_email: setting('legal_email'), legal_dpo: setting('legal_dpo') },
-    ganap: { secret_set: !!ganapSecret(), events: all("SELECT * FROM ganap_events WHERE status IN ('unmatched','ignored') ORDER BY created_at DESC LIMIT 50").map((e) => Object.assign(e, { amount: P(e.amount) })) },
+    settings: { gcash_number: setting('gcash_number'), gcash_name: setting('gcash_name'), pay_note: setting('pay_note'), legal_name: setting('legal_name', 'MAGIA Philippines'), legal_address: setting('legal_address'), legal_email: setting('legal_email'), legal_dpo: setting('legal_dpo') },
     firms: all(`SELECT f.*, (SELECT COUNT(*) FROM users u WHERE u.firm_id=f.id) users, (SELECT COUNT(*) FROM clients c WHERE c.firm_id=f.id) clients,
       (SELECT email FROM users u WHERE u.firm_id=f.id ORDER BY id LIMIT 1) email FROM firms f ORDER BY f.id DESC`).map((f) => Object.assign(f, { active_plan: planOf(f).key })),
     // every payment that waits for a decision (oldest first, never cut off), then the newest 100 decided ones
@@ -1213,12 +1211,7 @@ route('PUT', '/api/owner/firms/:id', ({ params, body }) => {
   auditFirm(f.id, until ? `KwentaKo set the plan to ${PLANS[body.plan].name}, active until ${until}` : 'KwentaKo set the plan to Free'); // the firm sees it in its own log
 }, { owner: true });
 route('PUT', '/api/owner/settings', ({ body }) => {
-  if (str(body.ganap_secret, 200)) run('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', 'ganap_secret', str(body.ganap_secret, 200));
-  if (body.ganap_project !== undefined) {
-    body.ganap_project = String(body.ganap_project).trim().toLowerCase();
-    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(body.ganap_project)) bad('The Ganap project UUID looks like 67007607-3a11-40e9-86e3-c20a437d3ef0 (on the project page in Ganap)');
-  }
-  for (const k of ['gcash_number', 'gcash_name', 'pay_note', 'ganap_project', 'legal_name', 'legal_address', 'legal_email', 'legal_dpo']) if (body[k] !== undefined) run('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', k, str(body[k], 300));
+  for (const k of ['gcash_number', 'gcash_name', 'pay_note', 'legal_name', 'legal_address', 'legal_email', 'legal_dpo']) if (body[k] !== undefined) run('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', k, str(body[k], 300));
 }, { owner: true });
 
 /* ---------- Pro: CSV import of sales and purchases ---------- */
@@ -1354,143 +1347,6 @@ route('DELETE', '/api/c/:cid/recon/:id', ({ client, firm, params }) => tx(() => 
   run('DELETE FROM recons WHERE id=?', r.id);
 }));
 
-/* ---------- Ganap (ganap.net) online payments: a signed webhook activates the plan automatically ---------- */
-db.exec('CREATE TABLE IF NOT EXISTS ganap_events(ref TEXT PRIMARY KEY, amount INTEGER NOT NULL, email TEXT, name TEXT, status TEXT NOT NULL, firm_id INTEGER, detail TEXT, created_at TEXT NOT NULL)');
-const ganapSecret = () => process.env.KWENTAKO_GANAP_SECRET || setting('ganap_secret');
-// The "KwentaKo" webhook project in the operator's Ganap account. Not a secret: it travels in every checkout.
-const ganapProject = () => String(process.env.KWENTAKO_GANAP_PROJECT || setting('ganap_project', '67007607-3a11-40e9-86e3-c20a437d3ef0')).trim();
-const ganapReady = () => !!(ganapSecret() && ganapProject());
-const ganapApi = () => String(process.env.KWENTAKO_GANAP_API || 'https://convex-top-api.ganap.net').replace(/\/+$/, ''); // changed only by the tests
-db.exec("CREATE TABLE IF NOT EXISTS ganap_checkouts(id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE, firm_id INTEGER NOT NULL REFERENCES firms(id) ON DELETE CASCADE, plan TEXT NOT NULL, months INTEGER NOT NULL, amount INTEGER NOT NULL, ref TEXT, url TEXT, status TEXT NOT NULL DEFAULT 'open', created_at TEXT NOT NULL)");
-// A signed call to Ganap's API: the exact bytes that are signed are the bytes that are sent.
-async function ganapCall(pathname, payload) {
-  const raw = JSON.stringify(payload), sig = crypto.createHmac('sha256', ganapSecret()).update(raw).digest('hex');
-  let res, data;
-  try {
-    res = await fetch(ganapApi() + pathname, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Ganap-Signature': sig }, body: raw, signal: AbortSignal.timeout(15000) });
-    data = await res.json().catch(() => ({}));
-  } catch (e) { console.error('ganap', pathname, e.message); throw new HttpError(502, 'Ganap could not be reached. Please try again in a minute.'); }
-  if (!res.ok) {
-    console.error('ganap', pathname, res.status, JSON.stringify(data).slice(0, 300));
-    const why = data && typeof data.error === 'string' ? ': ' + data.error.slice(0, 120) : data && typeof data.message === 'string' ? ': ' + data.message.slice(0, 120) : '';
-    throw new HttpError(502, `Ganap did not accept the payment request (${res.status}${why}).`);
-  }
-  return data || {};
-}
-// A payment of a checkout KwentaKo itself started: the firm, plan and term are known, so it activates exactly that (a switch keeps
-// the value of unused days, as with GCash). Runs once per checkout, whether the webhook or a status check reports the payment first.
-function settleCheckout(co, ref, amountC, email, name) {
-  if (co.status === 'paid') return 'duplicate';
-  const ok = amountC === co.amount, plan = PLANS[co.plan];
-  const detail = ok ? `${plan.name}, ${co.months} month(s), paid online` : `Paid ₱${amountC / 100}, but the checkout was for ₱${co.amount / 100} (${plan.name}, ${co.months} month(s))`;
-  run('INSERT INTO ganap_events(ref,amount,email,name,status,firm_id,detail,created_at) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(ref) DO UPDATE SET status=excluded.status, firm_id=excluded.firm_id, detail=excluded.detail',
-    ref, amountC, email || '', name || '', ok ? 'activated' : 'unmatched', co.firm_id, detail, now());
-  if (!ok) return 'unmatched';
-  run("UPDATE ganap_checkouts SET status='paid', ref=? WHERE id=?", ref, co.id);
-  run("INSERT INTO billing(id,firm_id,plan,months,amount,ref_no,status,note,created_at,decided_at) VALUES(?,?,?,?,?,?,'approved','Ganap (online)',?,?)", nextId('billing'), co.firm_id, co.plan, co.months, amountC, ref, now(), now());
-  activate(co.firm_id, co.plan, co.months);
-  auditFirm(co.firm_id, `Payment received online through Ganap (ref ${ref}): ${plan.name}, ${co.months} month(s)`);
-  return 'activated';
-}
-route('POST', '/api/billing/ganap', async ({ firm, user, body, req }) => {
-  if (!ganapReady()) bad('Online payment is not set up yet. Please pay by GCash transfer.');
-  throttle('ganapco:' + firm.id, 10);
-  const plan = PLANS[body.plan], months = Number(body.months);
-  if (!plan || !plan.price || !TERMS[months]) bad('Choose a paid plan and a billing term');
-  const amount = plan.price * TERMS[months] * 100;
-  // the same choice made again within 45 minutes goes back to the same Ganap page instead of starting a second payment
-  const open = get("SELECT url FROM ganap_checkouts WHERE firm_id=? AND plan=? AND months=? AND status='open' AND url IS NOT NULL AND created_at>? ORDER BY id DESC LIMIT 1", firm.id, body.plan, months, new Date(Date.now() - 45 * 60000).toISOString());
-  if (open) return { url: open.url };
-  const id = nextId('ganap_checkouts'), key = `kk-${id}-${crypto.randomBytes(4).toString('hex')}`;
-  run('INSERT INTO ganap_checkouts(id,key,firm_id,plan,months,amount,created_at) VALUES(?,?,?,?,?,?,?)', id, key, firm.id, body.plan, months, amount, now());
-  const host = String(req.headers.host || '').replace(/[^a-z0-9.:-]/gi, '');
-  const r = await ganapCall('/v1/checkout', { projectUuid: ganapProject(), amount: amount / 100, idempotencyKey: key, customerName: user.name, customerEmail: user.email,
-    externalReference: key, metadata: { firm_id: firm.id, plan: body.plan, months }, returnUrl: host ? `${isPublic(req) ? 'https' : 'http'}://${host}/#/billing` : undefined });
-  const ref = str(r.referenceNumber, 80), given = str(r.redirectUrl, 1000);
-  // in Ganap's test mode the answer is "GANAP-TEST-DO-NOT-PAY:<ref>" and the payment is simulated on Ganap's own pay page
-  const url = /^https:\/\//i.test(given) ? given : ref ? 'https://ganap.net/pay/' + encodeURIComponent(ref) : '';
-  if (!url) { console.error('ganap checkout answer without a link:', JSON.stringify(r).slice(0, 300)); throw new HttpError(502, 'Ganap did not send a payment link. Please try again.'); }
-  run('UPDATE ganap_checkouts SET ref=?, url=? WHERE id=?', ref || null, url, id);
-  return { url };
-}, { admin: true });
-// Back from Ganap's page: ask Ganap directly, so the plan activates even if the webhook is late or never arrives.
-route('POST', '/api/billing/ganap/check', async ({ firm, flags }) => {
-  flags.noAudit = true; // a look-up; a payment it finds writes its own log line
-  if (!ganapReady()) return { status: 'off' };
-  throttle('ganapchk:' + firm.id, 20);
-  const co = get('SELECT * FROM ganap_checkouts WHERE firm_id=? AND ref IS NOT NULL ORDER BY id DESC LIMIT 1', firm.id);
-  if (!co) return { status: 'none' };
-  if (co.status === 'paid') return { status: 'paid' };
-  const r = await ganapCall('/v1/transactions/status', { projectUuid: ganapProject(), referenceNumber: co.ref });
-  if (r.paid !== true || String(r.status) !== 'paid' || (r.externalReference && r.externalReference !== co.key)) return { status: str(String(r.status || 'pending'), 20) };
-  const cust = r.customer && typeof r.customer === 'object' ? r.customer : {};
-  const out = tx(() => settleCheckout(get('SELECT * FROM ganap_checkouts WHERE id=?', co.id), co.ref, Math.round(Number(r.amount) * 100) || 0, str(cust.email, 120).toLowerCase(), str(cust.name, 120)));
-  return { status: out === 'unmatched' ? 'unmatched' : 'paid' };
-});
-// which plan and term an amount buys (499 -> Pro 1 month, 4990 -> Pro 12 months, 1299 -> Firm 1 month, ...)
-function ganapOffer(amountC) {
-  for (const [key, p] of Object.entries(PLANS)) if (p.price) for (const [m, c] of Object.entries(TERMS)) if (p.price * c * 100 === amountC) return { plan: key, months: Number(m) };
-  return null;
-}
-route('POST', '/api/ganap/webhook', ({ req, body }) => {
-  const secret = ganapSecret();
-  if (!secret) throw new HttpError(503, 'Ganap is not configured');
-  const sig = String(req.headers['x-ganap-signature'] || '').trim().toLowerCase();
-  const want = crypto.createHmac('sha256', secret).update(req.rawBody || Buffer.alloc(0)).digest('hex');
-  if (!/^[0-9a-f]{64}$/.test(sig) || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(want))) throw new HttpError(401, 'Bad signature');
-  const obj = (v) => (v && typeof v === 'object' ? v : {}), cust = obj(body.customer), meta = obj(body.metadata);
-  const ref = str(body.referenceNumber, 80), event = str(body.event, 60).toLowerCase(), status = str(body.status, 60).toLowerCase();
-  const amountC = Math.round(Number(body.amount) * 100) || 0, email = str(cust.email, 120).toLowerCase(), name = str(cust.name, 120);
-  // A plan is activated only by a notice that says "paid", and nothing in it may say otherwise. Any other signed notice
-  // activates nothing but is kept, so the owner can see it and decide: Ganap's real wording was never tried with a live payment.
-  const paid = (event || status) && (!event || event === 'transaction.paid') && (!status || status === 'paid');
-  if (!paid) {
-    if (ref && !get('SELECT 1 FROM ganap_events WHERE ref=?', ref)) run('INSERT INTO ganap_events(ref,amount,email,name,status,firm_id,detail,created_at) VALUES(?,?,?,?,?,?,?,?)', ref, amountC, email, name, 'ignored', null,
-      `Not marked as paid (event: ${event || 'none'}, status: ${status || 'none'}). Check it in Ganap before matching.`, now());
-    return { ignored: true };
-  }
-  if (!ref) bad('referenceNumber is missing');
-  return tx(() => {
-    const prev = get('SELECT status FROM ganap_events WHERE ref=?', ref);
-    if (prev && prev.status !== 'ignored' && prev.status !== 'ignored-dismissed') return { duplicate: true }; // Ganap delivers at least once
-    if (prev) run('DELETE FROM ganap_events WHERE ref=?', ref);         // an earlier "pending" notice of this payment makes way for the paid one
-    // a checkout KwentaKo started: Ganap echoes its key back as externalReference
-    const co = get('SELECT * FROM ganap_checkouts WHERE key=?', str(body.externalReference, 80)) || get('SELECT * FROM ganap_checkouts WHERE ref=?', ref);
-    if (co) {
-      if (body.currency && body.currency !== 'PHP') bad('Only PHP payments are expected');
-      const out = settleCheckout(co, ref, amountC, email, name);
-      return out === 'duplicate' ? { duplicate: true } : { status: out };
-    }
-    const offer = !body.currency || body.currency === 'PHP' ? ganapOffer(amountC) : null;
-    const m = /^kk-([0-9]+)$/.exec(String(body.externalReference || ''));
-    let firm = Number(meta.firm_id) || m ? get('SELECT * FROM firms WHERE id=?', Number(meta.firm_id) || Number(m[1])) : null;
-    if (!firm && email) { const u = get('SELECT firm_id FROM users WHERE email=?', email); if (u) firm = get('SELECT * FROM firms WHERE id=?', u.firm_id); }
-    // The payer types the email on a public page, so a payment must never take away a plan someone else paid for:
-    // a firm that is on a different paid plan is left as it is and the owner decides.
-    const cur = firm ? planOf(firm).key : 'free', clash = !!(firm && offer) && cur !== 'free' && cur !== offer.plan;
-    const ok = !!(firm && offer) && !clash;
-    const detail = ok ? `${PLANS[offer.plan].name}, ${offer.months} month(s)` : !offer ? 'Amount does not match a plan price' : !firm ? 'No KwentaKo account uses this email'
-      : `Paid for ${PLANS[offer.plan].name}, ${offer.months} month(s), but ${firm.name} is on ${PLANS[cur].name} until ${firm.plan_expires}`;
-    run('INSERT INTO ganap_events(ref,amount,email,name,status,firm_id,detail,created_at) VALUES(?,?,?,?,?,?,?,?)', ref, amountC, email, name, ok ? 'activated' : 'unmatched', firm ? firm.id : null, detail, now());
-    if (ok) {
-      run("INSERT INTO billing(id,firm_id,plan,months,amount,ref_no,status,note,created_at,decided_at) VALUES(?,?,?,?,?,?,'approved','Ganap (automatic)',?,?)", nextId('billing'), firm.id, offer.plan, offer.months, amountC, ref, now(), now());
-      activate(firm.id, offer.plan, offer.months);
-    }
-    return { status: ok ? 'activated' : 'unmatched' };
-  });
-}, { public: true });
-// the owner matches a payment that could not be matched automatically (different email, odd amount, another plan, unclear notice)
-route('POST', '/api/owner/ganap/:ref', ({ params, body }) => tx(() => {
-  const e = get("SELECT * FROM ganap_events WHERE ref=? AND status IN ('unmatched','ignored')", params.ref);
-  if (!e) bad('Payment is not waiting to be matched');
-  // a dismissed "not paid" notice must not block the "paid" notice of the same payment if Ganap sends it later
-  if (body.action === 'dismiss') { run('UPDATE ganap_events SET status=? WHERE ref=?', e.status === 'ignored' ? 'ignored-dismissed' : 'dismissed', e.ref); return; }
-  const months = Number(body.months);
-  if (!get('SELECT 1 FROM firms WHERE id=?', Number(body.firm_id)) || !PLANS[body.plan] || !PLANS[body.plan].price || !(months >= 1 && months <= 36)) bad('Choose a firm, a paid plan and the number of months');
-  run("UPDATE ganap_events SET status='activated', firm_id=?, detail=? WHERE ref=?", Number(body.firm_id), `${PLANS[body.plan].name}, ${months} month(s), matched by owner`, e.ref);
-  run("INSERT INTO billing(id,firm_id,plan,months,amount,ref_no,status,note,created_at,decided_at) VALUES(?,?,?,?,?,?,'approved','Ganap (matched by owner)',?,?)", nextId('billing'), Number(body.firm_id), body.plan, months, e.amount, e.ref, now(), now());
-  activate(Number(body.firm_id), body.plan, months);
-}), { owner: true });
 
 /* ---------- compliance: consent, audit trail, period lock, data export / erasure, passwords, backups ---------- */
 if (!all('PRAGMA table_info(users)').some((c) => c.name === 'agreed_at')) db.exec('ALTER TABLE users ADD COLUMN agreed_at TEXT');
@@ -1505,8 +1361,8 @@ const AUDIT = [
   ['POST', /^c\/\d+\/accounts$/, 'Added an account'], ['PUT', /^c\/\d+\/accounts\/(\d+)$/, 'Edited account #$1'], ['POST', /^c\/\d+\/contacts$/, 'Added a contact'], ['PUT', /^c\/\d+\/contacts\/(\d+)$/, 'Edited contact #$1'], ['DELETE', /^c\/\d+\/contacts\/(\d+)$/, 'Deleted contact #$1'],
   ['POST', /^clients$/, 'Added a client'], ['PUT', /^c\/\d+$/, 'Edited the client profile'], ['POST', /^demo$/, 'Loaded the sample client'],
   ['POST', /^users$/, 'Added a team member'], ['DELETE', /^users\/(\d+)$/, 'Removed team member #$1'], ['POST', /^users\/(\d+)\/password$/, 'Reset the password of user #$1'], ['POST', /^password$/, 'Changed own password'],
-  ['POST', /^billing\/pay$/, 'Submitted a plan payment'], ['POST', /^billing\/ganap$/, 'Started an online payment through Ganap'],['POST', /^owner\/payments\/(\d+)$/, 'Decided plan payment #$1'], ['PUT', /^owner\/firms\/(\d+)$/, 'Set the plan of firm #$1'],
-  ['POST', /^owner\/firms\/(\d+)\/reset-password$/, 'Reset the admin password of firm #$1'], ['PUT', /^owner\/settings$/, 'Changed platform settings'], ['POST', /^owner\/ganap\/.+$/, 'Matched or dismissed a Ganap payment'],
+  ['POST', /^billing\/pay$/, 'Submitted a plan payment'], ['POST', /^owner\/payments\/(\d+)$/, 'Decided plan payment #$1'], ['PUT', /^owner\/firms\/(\d+)$/, 'Set the plan of firm #$1'],
+  ['POST', /^owner\/firms\/(\d+)\/reset-password$/, 'Reset the admin password of firm #$1'], ['PUT', /^owner\/settings$/, 'Changed platform settings'],
 ];
 if (!all('PRAGMA table_info(audit)').some((c) => c.name === 'client_name')) db.exec('ALTER TABLE audit ADD COLUMN client_name TEXT');
 // The client's name is written into the log line itself, so the line still says which client after that client is deleted.
@@ -1529,10 +1385,12 @@ route('GET', '/api/audit', ({ firm, query }) => {
   return all(`${AUDIT_ROWS} AND (?=0 OR a.id<?) ORDER BY a.id DESC LIMIT 500`, firm.id, before, before);
 }, { admin: true });
 // Start-up tidying, in this order. First: ids that old log lines, payments or entries still mention are never handed out again.
-for (const [table, refs] of [['firms', ['audit.firm_id', 'ganap_events.firm_id']], ['users', ['audit.user_id', 'recons.created_by', 'journals.created_by']], ['clients', ['audit.client_id']], ['billing', []]]) {
+for (const [table, refs] of [['firms', ['audit.firm_id']], ['users', ['audit.user_id', 'recons.created_by', 'journals.created_by']], ['clients', ['audit.client_id']], ['billing', []]]) {
   const used = Math.max(...refs.map((r) => { const [t, col] = r.split('.'); return get(`SELECT COALESCE(MAX(${col}),0) m FROM ${t}`).m; }), get(`SELECT COALESCE(MAX(id),0) m FROM ${table}`).m);
   run('INSERT INTO seq(name,next) VALUES(?,?) ON CONFLICT(name) DO UPDATE SET next=MAX(next,excluded.next)', table, used + 1);
 }
+// Online payment through a gateway was taken out: a key saved for it must not stay behind in the settings.
+run("DELETE FROM settings WHERE key IN ('ganap_secret','ganap_project','ganap_url')");
 // Then: log lines of firms that no longer exist carry the name of whoever deleted them, so they go.
 run('DELETE FROM audit WHERE firm_id<>0 AND firm_id NOT IN (SELECT id FROM firms)');
 
@@ -1598,7 +1456,6 @@ route('POST', '/api/firm/delete', ({ firm, user, body, res, flags }) => {
   tx(() => {
     // What the operator received stays on record (tax and accounting rules); the payer's name and email do not.
     run("INSERT INTO billing_archive(firm_name,plan,months,amount,ref_no,note,created_at,decided_at,deleted_at) SELECT ?,plan,months,amount,ref_no,note,created_at,decided_at,? FROM billing WHERE firm_id=? AND status='approved'", firm.name, now(), firm.id);
-    run("UPDATE ganap_events SET email='', name='' WHERE firm_id=? OR email IN (SELECT email FROM users WHERE firm_id=?)", firm.id, firm.id);
     run('DELETE FROM audit WHERE firm_id=?', firm.id); run('DELETE FROM firms WHERE id=?', firm.id);
     run('INSERT INTO audit(firm_id,action,at) VALUES(0,?,?)', 'A firm deleted its account and all of its data', now());
   });
