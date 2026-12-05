@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "description": "KwentaKo: accounting + BIR tax SaaS for Philippine accountants and bookkeepers",
-  "engines": { "node": ">=22.5" },
+  "engines": { "node": ">=22.13" },
   "scripts": {
     "start": "node server.js",
     "test": "node test.js"

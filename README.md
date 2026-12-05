@@ -4,7 +4,7 @@ Accounting at BIR tax SaaS para sa mga Filipino accountant at bookkeeper. Isang 
 
 ## Paano patakbuhin
 
-Kailangan lang ng Node 22.5 pataas. Walang `npm install` (zero dependencies).
+Kailangan lang ng Node 22.13 pataas (Node 24 ang inirerekomenda). Walang `npm install` (zero dependencies).
 
 ```
 node server.js        (o i-double-click ang start.bat)
@@ -155,24 +155,47 @@ Hindi kayang gawin ng code, trabaho ng may-ari:
 3. Ipa-check sa CPA ang tax rates at forms bago ibenta.
 4. Hindi BIR-registered CAS ang KwentaKo at hindi ito nagfa-file sa BIR; nakasaad ito sa Terms at sa Help.
 
-## Pag-deploy (checklist)
+## Pag-deploy
 
-Kailangan ng host na may **Node 22.5+** at **persistent disk** (Railway, Render, Fly.io o VPS). Hindi puwede sa Vercel o anumang serverless dahil SQLite file ang database.
+May dalawang paraan. Pareho ang code; ang pagkakaiba ay kung saan tumatakbo ang server.
 
-Mga environment variable:
+### A. Online mula sa PC na ito (Tailscale Funnel)
+
+Libre at agad-agad, pero online lang habang bukas ang PC at tumatakbo ang server.
+
+1. I-double-click ang **KwentaKo Server (online).bat**. Pinapatakbo nito ang server at kusa itong ibinabalik kapag huminto. Huwag isara ang window.
+2. I-double-click ang **Go online.bat**. Binubuksan nito ang tunnel sa sariling port (10000), kaya hindi nagagalaw ang iba mong Tailscale link. Ipapakita nito ang address: `https://<pangalan-ng-PC>.<tailnet>.ts.net:10000`.
+3. Para alisin sa internet: **Go offline.bat**. Gumagana pa rin ang `http://localhost:4620` sa PC.
+4. Opsyonal: **Start with Windows (optional).bat** para kusang bumalik ang server pagka-restart ng PC (kailangan pa ring mag-sign in sa Windows).
+
+Paano ito ligtas: ang mga bisita mula sa internet ay pumapasok sa hiwalay na "public door" (`KWENTAKO_PUBLIC_PORT`, port 4630, loopback lang). Sa pintong iyon: Secure ang cookie, ang tunay na IP ng bisita ang binibilang sa limit ng sign-up at login, at sarado ang eBIRForms connector, kaya walang makakakita o makakapagbukas ng anuman sa PC. Ang `http://localhost:4620` ay gaya ng dati.
+
+Log ng server: `datalogsserver.log`.
+
+### B. Cloud host (Render, Railway, Fly.io o VPS)
+
+Para sa tuloy-tuloy na serbisyo kahit patay ang PC. Kailangan ng **Node 24** at **persistent disk**. Hindi puwede sa Vercel o anumang serverless dahil SQLite file ang database.
+
+- May `Dockerfile` at `render.yaml` na sa repo. Sa Render: **New > Blueprint**, piliin ang GitHub repo. Isang web service ito na may 1 GB na permanenteng disk sa `/data` (kailangan ng bayad na instance para sa disk).
+- Para dalhin ang kasalukuyang data: kopyahin ang pinakabagong file sa `dataackups` papunta sa disk ng host bilang `/data/kwentako.db` habang nakahinto ang server doon.
+
+### Mga environment variable
 
 | Variable | Halaga | Para saan |
 |---|---|---|
-| `PORT` | bigay ng host | port ng server |
-| `KWENTAKO_DATA` | path sa persistent disk, hal. `/data` | dito ang database at backups; kapag hindi ito naka-persistent disk, mabubura ang lahat sa bawat deploy |
-| `KWENTAKO_SECURE` | `1` | kapag naka-HTTPS: Secure cookie, HSTS, at tamang IP ng bisita sa likod ng proxy |
+| `PORT` | default `4620` | port ng server |
+| `KWENTAKO_DATA` | path, hal. `/data` | dito ang database, backups at logs; sa cloud dapat persistent disk ito, kung hindi mabubura ang lahat sa bawat deploy |
+| `KWENTAKO_PUBLIC_PORT` | hal. `4630` | (PC) pangalawang pinto para sa HTTPS tunnel; loopback lang |
+| `KWENTAKO_SECURE` | `1` | (cloud) buong server ay nasa likod ng HTTPS: Secure cookie, HSTS, IP ng bisita mula sa proxy |
 | `KWENTAKO_GANAP_SECRET` | webhook secret mula sa Ganap | awtomatikong Pro (puwede ring ilagay sa Owner Console) |
+| `TZ` | default `Asia/Manila` | Philippine time ang petsa, deadlines at plan expiry kahit UTC ang host |
 
-Bago buksan sa publiko:
+Health check: `GET /api/health` → `{"ok":true,"db":true}`.
 
-1. **Ikaw ang unang mag-register.** Ang unang account sa bagong database ang nagiging platform owner (Owner Console).
-2. Punan ang GCash details at Operator details sa Owner Console.
-3. Sa Ganap, ituro ang webhook sa `https://<domain>/api/ganap/webhook`.
-4. Philippine time ang gamit ng server kahit UTC ang host (`TZ` ay `Asia/Manila` bilang default).
-5. Kopyahin ang `data/backups` sa labas ng host paminsan-minsan.
-6. Hindi gagana ang "Open eBIRForms" sa cloud (para lang iyon sa PC na may naka-install na eBIRForms); ang ibang bahagi ng Filing Center ay gumagana.
+### Pagkatapos mag-online
+
+1. Sa bagong database, **ikaw ang unang mag-register**: ang unang account ang nagiging platform owner (Owner Console).
+2. Sa Owner Console: punan ang GCash details at ang Operator details (lumalabas ang mga ito sa Terms at Privacy pages).
+3. Sa Ganap: ituro ang webhook sa `https://<address>/api/ganap/webhook` at i-save ang webhook secret sa Owner Console.
+4. Kopyahin ang `data/backups` sa ibang lugar paminsan-minsan (ibang drive o cloud).
+5. Ang "Open eBIRForms" ay gumagana lang sa `http://localhost:4620` sa PC na may naka-install na eBIRForms; ang ibang bahagi ng Filing Center ay gumagana kahit saan.
