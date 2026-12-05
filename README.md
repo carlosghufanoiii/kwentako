@@ -83,6 +83,7 @@ Lahat ng rate at table ay nasa `public/tax.js` (TRAIN 2023+, CREATE, EOPT, RR 11
 - Ang 2307 ay data sheet, hindi ang opisyal na BIR form layout. Walang DAT export para sa taunang Alphalist (1604-C at 1604-E); deadline lang nila ang nasa tracker.
 - Walang full payroll register (calculator lang bawat empleyado) kaya walang 1601-C worksheet, at walang inventory module.
 - Walang sariling "forgot password" sa email at walang email verification: ang firm admin o ang owner ang nagre-reset ng password.
+- Ang online payment sa Ganap ay hindi pa nasusubok sa totoong bayad; laging gumagana ang GCash reference + manual approval.
 - Isang server at isang SQLite file lang ang takbo nito (walang maraming instance). Sa cloud, kailangan ng persistent disk; tingnan ang "Pag-deploy".
 
 ## Mga ad (reels at explainer)
@@ -105,6 +106,24 @@ node verify.mjs                (tsine-check na tumutugtog ang bawat MP4)
 ```
 
 Walang ffmpeg: ang Edge mismo ang nag-e-encode (WebCodecs) at `mp4-muxer` ang nagsusulat ng file. Para lumabas ang website sa huling eksena, ilagay ito sa `CTA_URL` sa `ads/ads.mjs`. Walang background music ang mga video.
+
+## Online payment sa Ganap (awtomatikong plan)
+
+Gumagamit ng **Webhook** project sa Ganap (walang sariling payment page; ang KwentaKo ang gumagawa ng checkout).
+
+1. Dapat naka-deploy ang KwentaKo sa public HTTPS. Hindi aabot ang abiso ng Ganap sa `localhost`.
+2. Sa Ganap webhook project: **Endpoint URL** = `https://<domain mo>/api/ganap/webhook` (hal. `https://kwentako.magia.ph/api/ganap/webhook`).
+3. Sa Owner Console, "Ganap online payments": ilagay ang **Project UUID** (default na ang UUID ng "Kwentako" project) at ang **Secret key**, tapos i-Save. O itakda sa server ang `KWENTAKO_GANAP_SECRET` (at `KWENTAKO_GANAP_PROJECT` kung iba ang project). Hindi na ibinabalik ng server ang secret kapag na-save.
+4. Sa Plan & Billing ng customer, sa ilalim ng bawat plan, may **"Pay ₱… online"** para sa napiling term (1, 3 o 12 buwan).
+
+Paano gumagana:
+- Gumagawa ang server ng checkout sa `POST https://convex-top-api.ganap.net/v1/checkout` (pirmado: HMAC-SHA256 ng eksaktong body, `X-Ganap-Signature`), kasama ang firm, plan at term; ang `idempotencyKey` at `externalReference` ay `kk-<id>-<random>`. Ang parehong pili sa loob ng 45 minuto ay bumabalik sa parehong Ganap page.
+- Pagkabayad, ina-activate ng webhook ang **eksaktong** plan at term ng checkout na iyon (kahit ibang email ang itinype sa Ganap). Kapag lumipat ng plan, dala ang halaga ng hindi nagamit na araw, gaya sa GCash.
+- Pagbalik ng customer mula sa Ganap, tinatanong ng Billing page ang Status API (`/v1/transactions/status`), kaya aktibo pa rin ang plan kahit hindi dumating ang webhook. Isang beses lang binibilang ang bawat bayad.
+- Kapag iba ang halagang binayaran sa presyo ng checkout, walang ina-activate; lalabas ito sa Owner Console na may Match at Dismiss.
+- Ang mga abisong hindi galing sa checkout ng KwentaKo ay tinutugma pa rin sa email at halaga (499 = Pro 1 buwan, 4,990 = 12 buwan, 1,299 = Firm 1 buwan, ...).
+
+Pagsubok nang walang totoong bayad: gumawa ng test webhook project sa Ganap (Test mode), ilagay ang UUID at secret nito sa Owner Console, magbayad mula sa Plan & Billing at pindutin ang "Simulate successful payment" sa page ng Ganap. Ibalik ang live UUID at secret pagkatapos. Simulated na Ganap API at webhook ang nasa `test.js` (group 12 at 20).
 
 ## Pro lang: CSV import at bank reconciliation
 
@@ -187,6 +206,8 @@ Tandaan:
 | `KWENTAKO_SECURE` | `1` | (cloud) buong server ay nasa likod ng HTTPS: Secure cookie, HSTS, IP ng bisita mula sa proxy |
 | `KWENTAKO_OWNER_EMAIL` | email mo | (cloud) ang account lang na may email na ito ang nagiging platform owner; kapag wala ito, ang unang account |
 | `KWENTAKO_IP_HEADER` | hal. `cf-connecting-ip` | (cloud) header na inilalagay ng host na may tunay na IP ng bisita; sa Render ay `cf-connecting-ip` |
+| `KWENTAKO_GANAP_SECRET` | secret key ng Ganap webhook project | online payment na kusang nag-a-activate ng plan (puwede ring ilagay sa Owner Console) |
+| `KWENTAKO_GANAP_PROJECT` | UUID ng Ganap webhook project | kapag iba sa naka-default na "Kwentako" project (puwede ring ilagay sa Owner Console) |
 | `KWENTAKO_TURNSTILE_SITEKEY` | Site Key mula sa Cloudflare Turnstile | (cloud) "I am human" check sa sign-up at sign-in; kailangan kasama ang secret |
 | `KWENTAKO_TURNSTILE_SECRET` | Secret Key mula sa Cloudflare Turnstile | (cloud) sinusuri ng server ang check; kapag walang dalawang key, walang captcha |
 | `TZ` | default `Asia/Manila` | Philippine time ang petsa, deadlines at plan expiry kahit UTC ang host |
@@ -197,6 +218,7 @@ Health check: `GET /api/health` → `{"ok":true,"db":true}`.
 
 1. Sa bagong database, mag-register gamit ang email na inilagay mo sa `KWENTAKO_OWNER_EMAIL`: iyon ang nagiging platform owner (Owner Console). Ang password ay dapat 12 character o higit pa. Kapag walang `KWENTAKO_OWNER_EMAIL`, ang unang account ang owner, kaya ikaw dapat ang unang mag-register.
 2. Sa Owner Console: punan ang GCash details at ang Operator details (lumalabas ang mga ito sa Terms at Privacy pages).
-3. Captcha laban sa spam (Cloudflare Turnstile, libre): sa Cloudflare dashboard, **Turnstile → Add widget**. Ilagay ang hostname ng site (hal. ang subdomain mo at ang `...onrender.com`), Widget mode **Managed**. Kopyahin ang Site Key at Secret Key sa Render → Environment bilang `KWENTAKO_TURNSTILE_SITEKEY` at `KWENTAKO_TURNSTILE_SECRET`, tapos i-save (magre-redeploy). Kapag hindi maabot ng server ang Cloudflare, pinapapasok pa rin ang sign-in para hindi ma-lock out ang lahat.
-4. Kopyahin ang `data/backups` sa ibang lugar paminsan-minsan (ibang drive o cloud).
-5. Ang "Open eBIRForms" ay gumagana lang sa `http://localhost:4620` sa PC na may naka-install na eBIRForms; ang ibang bahagi ng Filing Center ay gumagana kahit saan.
+3. Sa Ganap: ituro ang webhook sa `https://<address>/api/ganap/webhook` at i-save ang webhook secret sa Owner Console.
+4. Captcha laban sa spam (Cloudflare Turnstile, libre): sa Cloudflare dashboard, **Turnstile → Add widget**. Ilagay ang hostname ng site (hal. ang subdomain mo at ang `...onrender.com`), Widget mode **Managed**. Kopyahin ang Site Key at Secret Key sa Render → Environment bilang `KWENTAKO_TURNSTILE_SITEKEY` at `KWENTAKO_TURNSTILE_SECRET`, tapos i-save (magre-redeploy). Kapag hindi maabot ng server ang Cloudflare, pinapapasok pa rin ang sign-in para hindi ma-lock out ang lahat.
+5. Kopyahin ang `data/backups` sa ibang lugar paminsan-minsan (ibang drive o cloud).
+6. Ang "Open eBIRForms" ay gumagana lang sa `http://localhost:4620` sa PC na may naka-install na eBIRForms; ang ibang bahagi ng Filing Center ay gumagana kahit saan.

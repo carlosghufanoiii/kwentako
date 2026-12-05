@@ -944,6 +944,16 @@ function bindTeamExtras(users) {
 
 /* ---------- billing, team, owner ---------- */
 VIEWS.billing = async () => {
+  // back from Ganap's payment page: ask whether the payment went through (the webhook may not have arrived yet)
+  let back = false; try { back = sessionStorage.kk_ganap === '1'; delete sessionStorage.kk_ganap; } catch { /* private mode */ }
+  if (back) {
+    try {
+      const st = (await api('POST', '/api/billing/ganap/check', {})).status;
+      if (st === 'paid') { await refreshMe(); toast('Payment received. Your plan is active.'); }
+      else if (st === 'unmatched') toast('Payment received, but the amount differs from the plan price. We will check it and activate your plan.');
+      else if (st !== 'none' && st !== 'off') toast('Your payment is not confirmed yet. If you paid, your plan activates as soon as Ganap confirms it.');
+    } catch (err) { toast(err.message); }
+  }
   const b = await api('GET', '/api/billing'), me = S.me, pending = b.payments.find((p) => p.status === 'pending');
   const feat = { free: ['3 clients', '1 user', '30 transactions / month', 'All BIR calculators', 'Books, statements, tax summaries'], pro: ['10 clients', '3 users', 'Unlimited transactions', '2307 certificates', 'SLSP and CSV exports', 'CSV import of sales and expenses', 'Bank reconciliation'], firm: ['Unlimited clients', '15 users', 'Unlimited transactions', 'Everything in Pro', 'Pay yearly, get 2 months free'] };
   page('Plan & Billing', '', `<div class="info">Current plan: <b>${esc(me.firm.plan_name)}</b>${me.firm.plan_expires ? ` · active until ${esc(me.firm.plan_expires)}` : ''} · ${me.usage.clients} client(s), ${me.usage.users} user(s), ${me.usage.tx} transaction(s) this month</div>
@@ -960,7 +970,19 @@ VIEWS.billing = async () => {
       { k: 'ref_no', label: 'GCash reference number', req: true, full: true, hint: 'Send the amount through GCash first, then enter the reference number from the receipt.' }],
       onSubmit: async (v) => { await api('POST', '/api/billing/pay', { plan: k, months: Number(v.months), ref_no: v.ref_no }); render(); toast('Payment submitted for confirmation'); } });
     if (me.firm.plan !== 'free' && me.firm.plan !== k) Q('.grid', form).insertAdjacentHTML('beforebegin', `<div class="note">You are on <b>${esc(me.firm.plan_name)}</b> until ${esc(me.firm.plan_expires)}. The switch to ${esc(p.name)} happens when your payment is confirmed. The days you have not used are not lost: they are carried over at their value.${k === 'pro' ? ' The Pro limits (10 clients, 3 users) apply from then.' : ''}</div>`);
-    Q('.grid', form).insertAdjacentHTML('beforebegin', b.gcash.number ? `<div class="info">Send payment via GCash to <b>${esc(b.gcash.number)}</b> (${esc(b.gcash.name)}).${b.gcash.note ? '<br>' + esc(b.gcash.note) : ''}</div>` : `<div class="note">Payment details are not set up yet. Please contact support.</div>`);
+    // online payment through Ganap: KwentaKo starts a checkout for exactly this plan and term; the plan activates when Ganap confirms
+    if (b.ganap) {
+      const sel = Q('[name=months]', form), price = () => p.price * b.terms[sel.value];
+      Q('.grid', form).insertAdjacentHTML('afterend', `<div class="info" style="margin-top:12px"><b>Or pay online now</b> with GCash, Maya or any QR Ph bank app, for the term chosen above. No reference number needed: your plan activates as soon as Ganap confirms the payment.
+        <div style="margin-top:10px"><button type="button" class="btn" id="gnPay">Pay ₱<span id="gnAmt">${price().toLocaleString()}</span> online</button></div></div>`);
+      sel.addEventListener('change', () => (Q('#gnAmt').textContent = price().toLocaleString()));
+      Q('#gnPay').onclick = async () => {
+        const btn = Q('#gnPay'); if (btn.disabled) return; btn.disabled = true;
+        try { const r = await api('POST', '/api/billing/ganap', { plan: k, months: Number(sel.value) }); try { sessionStorage.kk_ganap = '1'; } catch { /* private mode */ } location.href = r.url; }
+        catch (err) { toast(err.message); btn.disabled = false; }
+      };
+    }
+    Q('.grid', form).insertAdjacentHTML('beforebegin', b.gcash.number ? `<div class="info">Send payment via GCash to <b>${esc(b.gcash.number)}</b> (${esc(b.gcash.name)}).${b.gcash.note ? '<br>' + esc(b.gcash.note) : ''}</div>` : b.ganap ? `<div class="info">Pay online with the button below. GCash transfer details are not set up.</div>` : `<div class="note">Payment details are not set up yet. Please contact support.</div>`);
   }));
 };
 VIEWS.team = async () => {
@@ -984,6 +1006,11 @@ VIEWS.owner = async () => {
       <div class="kpi"><div class="l" title="Every approved payment, including those of firms that later deleted their account">Approved revenue</div><div class="v">₱${peso(o.revenue)}</div></div></div>
     <div class="card" style="margin-bottom:16px"><h3>GCash payment details shown to customers</h3><form id="gs" class="grid"><label>GCash number<input name="gcash_number" value="${esc(o.settings.gcash_number)}"></label><label>Account name<input name="gcash_name" value="${esc(o.settings.gcash_name)}"></label>
       <label class="full">Extra instructions<input name="pay_note" value="${esc(o.settings.pay_note)}"></label><div><button class="btn">Save</button></div></form></div>
+    <div class="card" style="margin-bottom:16px"><h3>Ganap online payments <span class="pill ${o.ganap.secret_set ? '' : 'amber'}">${o.ganap.secret_set ? 'webhook secret set' : 'not connected'}</span></h3>
+      <p class="muted" style="margin:6px 0 12px">Customers pay online from Plan &amp; Billing (GCash, Maya, QR Ph and more) and the plan activates as soon as Ganap confirms the payment. In your Ganap <b>webhook</b> project, set the Endpoint URL to <b>${esc(location.origin)}/api/ganap/webhook</b>, then paste the project UUID and the secret key here. The URL must be public HTTPS; it does not work while KwentaKo runs on localhost.</p>
+      <form id="gn" class="grid"><label>Project UUID<input name="ganap_project" value="${esc(o.settings.ganap_project)}" autocomplete="off"></label><label>Secret key<input name="ganap_secret" type="password" autocomplete="off" placeholder="${o.ganap.secret_set ? 'saved — leave blank to keep' : 'paste from Ganap'}"></label><div><button class="btn">Save</button></div></form>
+      ${o.ganap.events.length ? `<h3 style="margin-top:16px">Ganap notices waiting for your decision</h3><p class="muted" style="margin:4px 0 10px">Nothing was activated for these. Check each one in your Ganap account, then match it to a firm or dismiss it.</p>` + table([{ t: 'Date', f: (e) => esc(e.created_at.slice(0, 10)) }, { t: 'Ganap ref', f: (e) => esc(e.ref) }, { t: 'Payer', f: (e) => `${esc(e.name || '-')}<div class="muted">${esc(e.email || '')}</div>` }, { t: 'Amount', n: 1, f: (e) => peso(e.amount) }, { t: 'Why', f: (e) => (e.status === 'ignored' ? '<span class="pill amber">not marked paid</span> ' : '') + esc(e.detail) },
+        { t: '', f: (e) => `<button class="btn small" data-gm="${esc(e.ref)}">Match</button> <button class="btn ghost small" data-gd="${esc(e.ref)}">Dismiss</button>` }], o.ganap.events) : ''}</div>
     <div class="card" style="margin-bottom:16px"><h3>Operator details shown on the Terms and Privacy pages</h3><p class="muted" style="margin:6px 0 12px">The Data Privacy Act expects customers to know who holds their data and how to reach you. Leave nothing blank before you go live.</p>
       <form id="lg" class="grid"><label>Business / registered name<input name="legal_name" value="${esc(o.settings.legal_name)}"></label><label>Contact email<input name="legal_email" type="email" value="${esc(o.settings.legal_email)}"></label>
       <label>Business address<input name="legal_address" value="${esc(o.settings.legal_address)}"></label><label>Data Protection Officer (name and email)<input name="legal_dpo" value="${esc(o.settings.legal_dpo)}"></label><div><button class="btn">Save</button></div></form></div>
@@ -995,6 +1022,11 @@ VIEWS.owner = async () => {
   QA('[data-fpw]').forEach((b) => (b.onclick = async () => { const f = o.firms.find((x) => x.id == b.dataset.fpw); if (!confirm(`Reset the admin password of ${f.name}? Their current password stops working.`)) return;
     try { const r = await api('POST', `/api/owner/firms/${f.id}/reset-password`, {}); modal(`<h2>Temporary password</h2><p>Give this to <b>${esc(r.name)}</b> (${esc(r.email)}) through a channel you trust. It is shown only once.</p><div class="info" style="font-size:20px;font-weight:700;letter-spacing:1px;user-select:all">${esc(r.temp)}</div><p class="muted">They should change it under Team after signing in.</p><div class="actions"><button class="btn" data-close>Done</button></div>`); } catch (err) { toast(err.message); } }));
   Q('#gs').onsubmit = async (e) => { e.preventDefault(); await api('PUT', '/api/owner/settings', Object.fromEntries(new FormData(e.target))); toast('Saved'); };
+  Q('#gn').onsubmit = async (e) => { e.preventDefault(); await api('PUT', '/api/owner/settings', Object.fromEntries(new FormData(e.target))); toast('Saved'); render(); };
+  QA('[data-gd]').forEach((b) => (b.onclick = async () => { if (confirm('Dismiss this payment without activating a plan?')) { await api('POST', '/api/owner/ganap/' + encodeURIComponent(b.dataset.gd), { action: 'dismiss' }); render(); } }));
+  QA('[data-gm]').forEach((b) => (b.onclick = () => openForm({ title: 'Match Ganap payment ' + b.dataset.gm, submit: 'Activate plan', values: { plan: 'pro', months: 1 }, fields: [
+    { k: 'firm_id', label: 'Firm', type: 'select', full: true, options: o.firms.map((f) => [f.id, `${f.name} (${f.email})`]) }, { k: 'plan', label: 'Plan', type: 'select', options: [['pro', 'Pro'], ['firm', 'Firm']] }, { k: 'months', label: 'Months', type: 'number' }],
+    onSubmit: async (v) => { await api('POST', '/api/owner/ganap/' + encodeURIComponent(b.dataset.gm), { firm_id: Number(v.firm_id), plan: v.plan, months: Number(v.months) }); await refreshMe(); render(); toast('Plan activated'); } })));
   const decide = (id, action) => async () => { const note = action === 'reject' ? prompt('Reason (shown to the customer):') : ''; if (note === null) return; try { await api('POST', '/api/owner/payments/' + id, { action, note }); await refreshMe(); render(); } catch (err) { alert(err.message); } };
   QA('[data-ok]').forEach((b) => (b.onclick = decide(b.dataset.ok, 'approve')));
   QA('[data-no]').forEach((b) => (b.onclick = decide(b.dataset.no, 'reject')));
