@@ -1,0 +1,21 @@
+# Render blueprint: one always-on web service with a permanent disk for the database.
+# Use it from the Render dashboard: New > Blueprint, then pick the GitHub repository that holds this file.
+services:
+  - type: web
+    name: kwentako
+    runtime: docker
+    plan: starter # a disk needs a paid instance; the free one loses its files on every restart
+    healthCheckPath: /api/health
+    disk:
+      name: kwentako-data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: KWENTAKO_DATA
+        value: /data
+      - key: KWENTAKO_SECURE # HTTPS host of its own: Secure cookies, HSTS, visitor address from the proxy
+        value: "1"
+      - key: TZ
+        value: Asia/Manila
+      - key: KWENTAKO_GANAP_SECRET # webhook secret from the Ganap dashboard; can also be set in the Owner Console
+        sync: false

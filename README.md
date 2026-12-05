@@ -1,0 +1,178 @@
+# KwentaKo
+
+Accounting at BIR tax SaaS para sa mga Filipino accountant at bookkeeper. Isang login, maraming client; bawat client ay may sariling books.
+
+## Paano patakbuhin
+
+Kailangan lang ng Node 22.5 pataas. Walang `npm install` (zero dependencies).
+
+```
+node server.js        (o i-double-click ang start.bat)
+```
+
+Buksan ang http://localhost:4620. **Ang unang account na mag-sign up ang nagiging platform owner** (may Owner Console).
+
+- Data: `data/kwentako.db` (SQLite). I-backup ang buong `data` folder.
+- Test: `node test.js` (gumagamit ng pansamantalang database, hindi ginagalaw ang totoong data).
+- Ibang port: `set PORT=5000`. Kapag naka-HTTPS na sa production: `set KWENTAKO_SECURE=1` para Secure ang cookie.
+
+## Mga plan
+
+| | Free | Pro ₱499/buwan | Firm ₱1,299/buwan |
+|---|---|---|---|
+| Clients | 3 | 10 | Walang limit |
+| Users | 1 | 3 | 15 |
+| Transactions bawat buwan | 30 | Walang limit | Walang limit |
+| 2307, SLSP, CSV export | Wala | Meron | Meron |
+
+Bayad na 12 buwan = singil ng 10 buwan. Ang presyo at limit ay nasa `PLANS` sa itaas ng `server.js`.
+
+### Daloy ng subscription (manual GCash)
+
+1. Owner Console: ilagay ang GCash number at pangalan.
+2. Customer: Plan & Billing, pumili ng plan at term, magbayad sa GCash, ilagay ang reference number.
+3. Owner Console: i-verify sa GCash, tapos Approve o Reject. Pag-approve, aktibo agad ang plan hanggang sa expiry date.
+4. Pag-expire, babalik sa Free ang firm. Hindi nabubura ang data; hindi lang makakapag-record hangga't lampas sa limit ng Free.
+
+Pwede ring i-set nang mano-mano ng owner ang plan ng kahit anong firm ("Set plan").
+
+## Ano ang laman
+
+**Bawat client**
+- Sales at Purchases/Expenses: awtomatikong nagpo-post ng journal entry (VAT, EWT, tax withheld ng customer, cash o on account).
+- Collections at payments laban sa invoice/bill; AR at AP aging.
+- Books of accounts: General Journal, Sales Journal, Purchase Journal, Cash Receipts Book, Cash Disbursements Book.
+- Reports: Income Statement, Balance Sheet, Trial Balance, General Ledger.
+- BIR Tax mula sa books: Income Tax (1701Q/1701/1702Q/1702-RT, may paghahambing ng Itemized, OSD at 8%), VAT 2550Q, Percentage Tax 2551Q, EWT 1601-EQ at QAP, SAWT, SLSP, at 2307 data sheet bawat supplier.
+- Compliance tracker: mga deadline na galing sa tax profile ng client; mamarkahan na filed na may petsa, halaga at reference.
+
+**BIR Calculators** (kahit walang client): Income tax ng individual at corporation, VAT, percentage tax, payroll at withholding on compensation (kasama SSS, PhilHealth, Pag-IBIG), EWT, penalties, 13th month, CGT at DST sa real property.
+
+**Filing Center** (bawat PH client, bawat quarter)
+- Worksheet ng bawat return na naka-ayos ayon sa hinihingi ng form: 2550Q, 2551Q, 1701Q/1701/1701A, 1702Q/1702-RT, 0619-E, 1601-EQ. May "Copy figures", "How to file", at "Mark as filed" (naka-link sa Compliance tracker).
+- DAT attachments (Pro at Firm): RELIEF sales at purchases (buwanan), QAP para sa 1601-EQ (buwanan), SAWT (bawat quarter). May babala kapag kulang ang TIN, address o ATC.
+- Hindi ito direktang nagsa-submit sa BIR: walang public filing API ang BIR. Ang huling hakbang ay sa eBIRForms/eFPS, at ang DAT files ay dadaan sa BIR validation module bago i-email sa esubmission@bir.gov.ph.
+- Pinagbatayan ng layout: SAWT mula sa BIR RMC 3-2006 Annex A; RELIEF mula sa layout ng BIR RELIEF module (via open-source na bir-slsp-dat-generator-csv); **QAP ay mula sa alaala at hindi pa nabe-verify**, kaya naka-tag na "check in module".
+- Wala pang 1601-C (walang payroll register) at walang hati ng pangalan (last/first/middle) para sa individual na payee.
+
+**eBIRForms connector**
+- Binabasa ang naka-install na Offline eBIRForms Package sa `C:\eBIRForms` (ibang folder: `set KWENTAKO_EBIR=...`).
+- Kinukuha roon ang opisyal na ATC codes ng 1601-EQ (para sa dropdown ng purchases) at listahan ng RDO (para sa check ng client profile). May kopya sa `data/ebir-ref.json` para gumana kahit sa PC na walang eBIRForms.
+- Filing Center: status ng eBIRForms, bilang ng profiles at saved forms, at "Open eBIRForms" button. Gumagana lang ang button kapag binuksan ang KwentaKo sa mismong PC (localhost), hindi sa tunnel o ibang device.
+- Wala pang "Send to eBIRForms" (pag-prefill ng form): kailangan muna ng totoong naka-save na form mula sa eBIRForms para makuha ang field names. Naka-encrypt ang mga form sa loob ng `BIRForms.exe`, kaya hindi ito mababasa nang direkta.
+- Hindi kasama sa KwentaKo ang installer ng eBIRForms; pag-aari ito ng BIR at dina-download sa bir.gov.ph.
+
+**Help** (sa Firm menu)
+- 27 tanong-sagot sa anim na seksyon, may search. Kasama ang hakbang-hakbang na pag-file at pag-install ng eBIRForms. Ang laman ay nasa `HELP` sa `public/app.js`.
+- Download link ng eBIRForms: `https://www.bir.gov.ph/ebirforms` (nasa `EBIR_URL` sa `public/app.js`), makikita sa Filing Center at sa Help.
+
+**International** (hiwalay na tab)
+- International Tools: VAT/GST/sales tax ng 23 bansa (napapalitan ang rate), currency conversion at FX gain/loss, progressive income tax na custom ang brackets, cross-border payments mula Pilipinas (final withholding tax at withholding VAT), at depreciation schedule.
+- International client: sa Clients, "Add international client". Sariling currency at sales tax rate ang books; parehong sales, purchases, journal at reports. Walang BIR forms at deadlines para sa kanila. Hindi na napapalitan ang region ng client kapag nagawa na.
+
+Logo: `public/logo.svg` (ginagamit din bilang favicon).
+
+## Mga rate
+
+Lahat ng rate at table ay nasa `public/tax.js` (TRAIN 2023+, CREATE, EOPT, RR 11-2018, SSS 2025, PhilHealth 5%, Pag-IBIG 2024). Doon lang babaguhin kapag may bagong issuance.
+
+## Mga limitasyon sa ngayon
+
+- Calendar year lang ang income tax at compliance calendar (walang fiscal year).
+- Ang mga deadline ay regular na BIR calendar (manual/eBIRForms); walang eFPS staggered dates at walang paglipat kapag weekend o holiday.
+- Ang 2307 ay data sheet, hindi ang opisyal na BIR form layout. Walang DAT file export para sa RELIEF/Alphalist.
+- Walang full payroll register (calculator lang bawat empleyado), walang inventory module, walang bank reconciliation.
+- Walang password reset o email verification; walang online payment gateway (GCash reference + manual approval).
+- Lokal pa lang; hindi pa naka-deploy sa internet.
+
+## Mga ad (reels at explainer)
+
+Nasa `ads/`. Ang mga tapos na video ay nasa `ads/out/` (MP4, H.264 + AAC):
+
+- `reel-deadline.mp4`, `reel-8percent.mp4`, `reel-excel.mp4`: 1080x1920, mga 26-30 segundo.
+- `explainer.mp4`: 1920x1080, mga 80 segundo, may subtitle.
+
+Paano baguhin: i-edit ang script sa `ads/ads.mjs` (`vo` = sinasabi ng boses, `cap` = text sa screen), tapos:
+
+```
+cd ads
+set ELEVENLABS_API_KEY=...     (hindi sine-save ang key sa kahit anong file)
+node voice.mjs                 (boses; ang mga linyang nabago lang ang binabayaran)
+node shots.mjs                 (bagong kuha ng screens mula sa sample data)
+node render.mjs --stills       (mabilis na preview sa ads/out/stills)
+node render.mjs                (lahat ng MP4; o: node render.mjs reel-excel)
+node verify.mjs                (tsine-check na tumutugtog ang bawat MP4)
+```
+
+Walang ffmpeg: ang Edge mismo ang nag-e-encode (WebCodecs) at `mp4-muxer` ang nagsusulat ng file. Para lumabas ang website sa huling eksena, ilagay ito sa `CTA_URL` sa `ads/ads.mjs`. Walang background music ang mga video.
+
+## Online payment sa Ganap (awtomatikong Pro)
+
+Payment page: `https://ganap.net/p/kwentako` (napapalitan sa Owner Console). Kapag nagbayad ang customer at nag-abiso ang Ganap, kusang nagiging aktibo ang plan.
+
+1. Dapat naka-deploy ang KwentaKo sa public HTTPS. Hindi aabot ang abiso ng Ganap sa `localhost`.
+2. Sa Ganap, itakda ang callback (webhook) URL sa `https://<domain mo>/api/ganap/webhook` at kopyahin ang secret key.
+3. Sa Owner Console, "Ganap online payments": i-paste ang secret key at i-Save. (O itakda ang `KWENTAKO_GANAP_SECRET` sa server.) Hindi na ibinabalik ng server ang secret kapag na-save.
+4. Lalabas sa Plan & Billing ng customer ang "Pay ₱499 online". Dapat **parehong email** ng KwentaKo account nila ang ilagay nila sa payment page.
+
+Paano tinutugma: una ang `externalReference` (`kk-<firm id>`) o `metadata.firm_id` kung meron, kung wala ay ang email ng nagbayad. Ang halaga ang nagsasabi ng plan at haba (499 = Pro 1 buwan, 1,497 = 3 buwan, 4,990 = 12 buwan; 1,299 / 3,897 / 12,990 para sa Firm). Tsine-check ang pirma (`X-Ganap-Signature`, HMAC-SHA256 ng raw body) at isang beses lang binibilang ang bawat `referenceNumber`.
+
+Kapag hindi natugma (ibang email o ibang halaga), lalabas ito sa Owner Console sa "Paid on Ganap but not matched" na may Match at Dismiss. Hindi pa nasusubok sa totoong Ganap; simulated na pirmadong abiso lang ang nasa `test.js`.
+
+## Pro lang: CSV import at bank reconciliation
+
+Naka-lock sa Free (402 + "Upgrade needed"); bukas sa Pro at Firm. Ang mga feature key ay `import` at `bankrec` sa `PLANS`.
+
+**CSV import** (Sales at Purchases & Expenses, "Import CSV")
+- May template na mada-download. Column: `date, invoice_no/ref_no, customer/supplier, ..._tin, description, amount, vat_class, vat_inclusive, terms, account_code`, at `cwt_rate, cwt_atc` (sales) o `category, ewt_rate, atc` (purchases).
+- Petsa: `YYYY-MM-DD` o `MM/DD/YYYY`. Hanggang 500 row bawat file.
+- Tsine-check muna ang lahat ng row (dry run) at inililista ang mali ayon sa row number. Walang nase-save hangga't may isang mali. Bawat row ay nagpo-post ng sariling journal entry, gaya ng mano-manong entry.
+
+**Bank reconciliation** (Client books, "Bank Reconciliation")
+- Piliin ang cash/bank account at statement date, ilagay ang ending balance ng statement, i-tick ang mga lumabas sa statement. Mafi-finish lang kapag zero ang difference.
+- Ang hindi na-tick ay deposits in transit o outstanding checks. Ang bank charges at interest ay ire-record muna bilang gastos o journal entry.
+- Hindi mabubura ang entry na kasama sa tapos nang reconciliation; i-Undo muna ang reconciliation (pinakabago muna).
+- Wala pang import ng bank statement file; mano-mano ang pag-tick.
+
+## Compliance (Pilipinas)
+
+Mga naka-built in para sa Data Privacy Act (RA 10173) at maayos na bookkeeping:
+
+- **Pahintulot sa sign-up** – kailangang i-check ang "I agree to the Terms of Service and the Privacy Policy"; naka-save ang oras (`users.agreed_at`).
+- **Terms at Privacy pages** – `/terms.html` at `/privacy.html`. Ang pangalan, address, email at Data Protection Officer ay galing sa **Owner Console → Operator details**. Punan bago mag-live.
+- **Activity Log** (firm admin) – bawat pagbabago: sino, kailan, aling client. Table `audit`.
+- **Books lock** – sa Journal & Books, i-lock ang period na na-file na; hindi na madadagdagan o mabubura ang entries na may petsang sakop nito hanggang i-unlock ng admin.
+- **Password** – Team → Change my password; admin ang nagre-reset ng staff; ang owner ang nagre-reset ng admin ng isang firm (Owner Console → Reset password, isang beses lang ipinapakita ang temporary password).
+- **Data ng firm** – Team → Download all data (JSON) at Delete firm account (kailangan ang pangalan ng firm at password).
+- **Backup** – awtomatiko sa `data/backups/kwentako-YYYY-MM-DD.db`, itinatago ang huling 14 na araw. Kopyahin din sa ibang lugar (ibang drive o cloud) dahil nasa iisang PC lang ito.
+- **Deadlines** – ang tumatapat sa Sabado o Linggo ay inililipat sa Lunes. Hindi pa kasama ang holidays at BIR extensions.
+- **Security headers** – `X-Frame-Options`, `Referrer-Policy`, at HSTS kapag may `KWENTAKO_SECURE=1` (gamitin kapag naka-HTTPS na).
+
+Hindi kayang gawin ng code, trabaho ng may-ari:
+
+1. Ipa-review sa abogado ang Terms at Privacy Policy (draft lang ang nakasulat).
+2. Magtalaga ng Data Protection Officer at alamin sa NPC (privacy.gov.ph) kung kailangang mag-register.
+3. Ipa-check sa CPA ang tax rates at forms bago ibenta.
+4. Hindi BIR-registered CAS ang KwentaKo at hindi ito nagfa-file sa BIR; nakasaad ito sa Terms at sa Help.
+
+## Pag-deploy (checklist)
+
+Kailangan ng host na may **Node 22.5+** at **persistent disk** (Railway, Render, Fly.io o VPS). Hindi puwede sa Vercel o anumang serverless dahil SQLite file ang database.
+
+Mga environment variable:
+
+| Variable | Halaga | Para saan |
+|---|---|---|
+| `PORT` | bigay ng host | port ng server |
+| `KWENTAKO_DATA` | path sa persistent disk, hal. `/data` | dito ang database at backups; kapag hindi ito naka-persistent disk, mabubura ang lahat sa bawat deploy |
+| `KWENTAKO_SECURE` | `1` | kapag naka-HTTPS: Secure cookie, HSTS, at tamang IP ng bisita sa likod ng proxy |
+| `KWENTAKO_GANAP_SECRET` | webhook secret mula sa Ganap | awtomatikong Pro (puwede ring ilagay sa Owner Console) |
+
+Bago buksan sa publiko:
+
+1. **Ikaw ang unang mag-register.** Ang unang account sa bagong database ang nagiging platform owner (Owner Console).
+2. Punan ang GCash details at Operator details sa Owner Console.
+3. Sa Ganap, ituro ang webhook sa `https://<domain>/api/ganap/webhook`.
+4. Philippine time ang gamit ng server kahit UTC ang host (`TZ` ay `Asia/Manila` bilang default).
+5. Kopyahin ang `data/backups` sa labas ng host paminsan-minsan.
+6. Hindi gagana ang "Open eBIRForms" sa cloud (para lang iyon sa PC na may naka-install na eBIRForms); ang ibang bahagi ng Filing Center ay gumagana.

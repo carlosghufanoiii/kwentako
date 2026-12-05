@@ -1,0 +1,34 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+*{box-sizing:border-box;margin:0;padding:0}html,body{width:100%;height:100%;overflow:hidden}
+body{font-family:'Segoe UI Variable Display','Segoe UI',sans-serif;color:#fff;background:linear-gradient(150deg,#0f4534 0%,#07241c 50%,#04130f 100%);position:relative;--u:calc(100vh/100)}
+.g{position:absolute;border-radius:50%;filter:blur(calc(var(--u)*14))}.g1{width:90vh;height:90vh;left:-25vh;top:-30vh;background:rgba(25,197,146,.42)}.g2{width:80vh;height:80vh;right:-25vh;bottom:-30vh;background:rgba(247,169,40,.24)}
+.grid{position:absolute;inset:0;background-image:linear-gradient(rgba(255,255,255,.05) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.05) 1px,transparent 1px);background-size:calc(var(--u)*8) calc(var(--u)*8)}
+.wrap{position:absolute;inset:0;display:flex;align-items:center;padding:0 calc(var(--u)*9);gap:calc(var(--u)*6)}
+.txt{flex:1.05;min-width:0}.brand{display:flex;align-items:center;gap:calc(var(--u)*2.4);font-weight:800;font-size:calc(var(--u)*6.6);letter-spacing:-.02em}
+.brand img{width:calc(var(--u)*10);height:calc(var(--u)*10);border-radius:22%;box-shadow:0 1vh 3vh rgba(0,0,0,.4)}.brand em{font-style:normal;color:#19c592}
+.pill{display:inline-block;margin-top:calc(var(--u)*5);background:rgba(25,197,146,.18);border:.3vh solid rgba(25,197,146,.55);color:#7ff0cb;font-weight:700;font-size:calc(var(--u)*3);letter-spacing:.12em;padding:calc(var(--u)*1) calc(var(--u)*2.6);border-radius:99px}
+h1{font-size:calc(var(--u)*13.5);line-height:1;letter-spacing:-.04em;font-weight:800;margin-top:calc(var(--u)*2.5)}h1 b{color:#ffcf5c}h1 small{font-size:.38em;font-weight:600;color:rgba(255,255,255,.75);letter-spacing:-.01em}
+.sub{font-size:calc(var(--u)*3.9);color:rgba(255,255,255,.8);margin-top:calc(var(--u)*2.2);font-weight:500;line-height:1.3}
+ul{list-style:none;margin-top:calc(var(--u)*3.6);display:grid;gap:calc(var(--u)*1.5)}li{font-size:calc(var(--u)*3.7);font-weight:600;display:flex;align-items:center;gap:calc(var(--u)*1.8)}
+li::before{content:'✓';flex:none;width:calc(var(--u)*4.8);height:calc(var(--u)*4.8);border-radius:50%;background:#ffcf5c;color:#3d2a00;font-weight:800;font-size:calc(var(--u)*3.1);display:grid;place-items:center}
+.pow{position:absolute;left:calc(var(--u)*9);bottom:calc(var(--u)*5);font-size:calc(var(--u)*2.9);color:rgba(255,255,255,.6);font-weight:500}.pow b{color:#fff;font-weight:700}
+.shot{flex:1;min-width:0;align-self:center;border-radius:calc(var(--u)*2.6);overflow:hidden;background:#f3f5f6;box-shadow:0 5vh 12vh rgba(0,0,0,.55),0 0 0 .3vh rgba(255,255,255,.14);height:74vh;transform:rotate(2deg)}
+.shot img{width:100%;display:block;margin-top:-13%}
+/* square */
+body.sq .wrap{flex-direction:column;align-items:flex-start;justify-content:flex-start;padding:calc(var(--u)*7) calc(var(--u)*7) 0;gap:0}
+body.sq{--u:calc(100vh/135)}body.sq .txt{flex:none;width:100%}body.sq .shot{display:none}body.sq .pow{left:calc(var(--u)*7);bottom:calc(var(--u)*6)}
+body.sq h1{font-size:calc(var(--u)*19)}body.sq li{font-size:calc(var(--u)*5)}body.sq li::before{width:calc(var(--u)*6.4);height:calc(var(--u)*6.4);font-size:calc(var(--u)*4)}body.sq .sub{font-size:calc(var(--u)*5)}body.sq ul{gap:calc(var(--u)*2.4);margin-top:calc(var(--u)*6)}body.sq .pow{font-size:calc(var(--u)*3.6)}
+/* wide cover: fewer bullets */
+body.wide li:nth-child(n+4){display:none}
+</style></head><body>
+<i class="g g1"></i><i class="g g2"></i><i class="grid"></i>
+<div class="wrap"><div class="txt">
+<div class="brand"><img src="logo.svg"><span>Kwenta<em>Ko</em></span></div>
+<div class="pill">PRO PLAN</div>
+<h1><b>₱499</b> <small>/ buwan</small></h1>
+<div class="sub">Accounting + BIR tax para sa mga accountant</div>
+<ul><li>Hanggang 10 clients</li><li>3 users, unlimited transactions</li><li>2307 data sheet, SLSP at CSV export</li><li>Books, reports at BIR worksheets</li></ul>
+</div><div class="shot"><img src="shots/m-c-overview.png"></div></div>
+<div class="pow">Powered by <b>MAGIA Philippines</b></div>
+<script>document.body.className=new URLSearchParams(location.search).get('v')||''</script>
+</body></html>

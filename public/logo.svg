@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="KwentaKo">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#14b886"/>
+      <stop offset=".55" stop-color="#0a7d5b"/>
+      <stop offset="1" stop-color="#053b2d"/>
+    </linearGradient>
+    <radialGradient id="glow" cx=".2" cy=".1" r=".9">
+      <stop offset="0" stop-color="#fff" stop-opacity=".32"/>
+      <stop offset=".6" stop-color="#fff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="gold" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#f7a928"/>
+      <stop offset="1" stop-color="#ffe08a"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="15" fill="url(#bg)"/>
+  <rect width="64" height="64" rx="15" fill="url(#glow)"/>
+  <!-- K: stem and leg in white, upper arm is a rising gold arrow -->
+  <rect x="15.5" y="14" width="9" height="36" rx="4.5" fill="#fff"/>
+  <path d="M28 34 43.5 49.5" stroke="#fff" stroke-width="9" stroke-linecap="round"/>
+  <path d="M28 32 40 20" stroke="url(#gold)" stroke-width="9" stroke-linecap="round"/>
+  <path d="M37 12.5h13.5a1 1 0 0 1 1 1V27z" fill="url(#gold)" stroke="url(#gold)" stroke-width="3" stroke-linejoin="round"/>
+</svg>

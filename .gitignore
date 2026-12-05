@@ -1,0 +1,6 @@
+data/
+*.log
+node_modules/
+ads/out/
+ads/audio/
+ads/shots/

@@ -1,0 +1,8 @@
+data/
+ads/
+node_modules/
+.git/
+*.log
+*.bat
+test.js
+README.md
