@@ -145,7 +145,8 @@ Mga naka-built in para sa Data Privacy Act (RA 10173) at maayos na bookkeeping:
 - **Books lock** – sa Journal & Books, i-lock ang period na na-file na; hindi na madadagdagan o mabubura ang entries na may petsang sakop nito hanggang i-unlock ng admin.
 - **Password** – Team → Change my password; admin ang nagre-reset ng staff; ang owner ang nagre-reset ng admin ng isang firm (Owner Console → Reset password, isang beses lang ipinapakita ang temporary password).
 - **Data ng firm** – Team → Download all data (JSON) at Delete firm account (kailangan ang pangalan ng firm at password).
-- **Backup** – awtomatiko sa `data/backups/kwentako-YYYY-MM-DD.db`, itinatago ang huling 14 na araw. Kopyahin din sa ibang lugar (ibang drive o cloud) dahil nasa iisang PC lang ito.
+- **Sign-in** – may limit ang maling password bawat IP at bawat account (20 mali sa loob ng 15 minuto bago ma-pause ang account; hindi apektado ang IP na dati nang naka-sign in nang tama). Naka-log sa Activity Log ang bawat sign-in mula sa internet kasama ang IP. Ang password ng platform owner ay dapat 12 character o higit pa.
+- **Backup** – awtomatiko sa `data/backups/kwentako-YYYY-MM-DD.db`, itinatago ang pinakabagong 14 at binubura ang lampas 30 araw. Kopyahin din sa ibang lugar (ibang drive o cloud) dahil nasa iisang PC lang ito.
 - **Deadlines** – ang tumatapat sa Sabado o Linggo ay inililipat sa Lunes. Hindi pa kasama ang holidays at BIR extensions.
 - **Security headers** – `X-Frame-Options`, `Referrer-Policy`, at HSTS kapag may `KWENTAKO_SECURE=1` (gamitin kapag naka-HTTPS na).
 
@@ -169,7 +170,7 @@ Libre at agad-agad, pero online lang habang bukas ang PC at tumatakbo ang server
 3. Para alisin sa internet: **Go offline.bat**. Gumagana pa rin ang `http://localhost:4620` sa PC.
 4. Opsyonal: **Start with Windows (optional).bat** para kusang bumalik ang server pagka-restart ng PC (kailangan pa ring mag-sign in sa Windows).
 
-Paano ito ligtas: ang mga bisita mula sa internet ay pumapasok sa hiwalay na "public door" (`KWENTAKO_PUBLIC_PORT`, port 4630, loopback lang). Sa pintong iyon: Secure ang cookie, ang tunay na IP ng bisita ang binibilang sa limit ng sign-up at login, at sarado ang eBIRForms connector, kaya walang makakakita o makakapagbukas ng anuman sa PC. Ang `http://localhost:4620` ay gaya ng dati.
+Paano ito ligtas: ang mga bisita mula sa internet ay pumapasok sa hiwalay na "public door" (`KWENTAKO_PUBLIC_PORT`, port 4630, loopback lang). Sa pintong iyon: Secure ang cookie, ang tunay na IP ng bisita ang binibilang sa limit ng sign-up at login, at sarado ang eBIRForms connector, kaya walang makakakita o makakapagbukas ng anuman sa PC. Sarado rin sa pintong iyon ang Owner Console: buksan ito sa `http://localhost:4620` sa PC. Ang `http://localhost:4620` ay gaya ng dati.
 
 Log ng server: `data/logs/server.log`.
 
@@ -186,7 +187,8 @@ May `Dockerfile` at `render.yaml` na sa repo. Mga hakbang sa Render:
 Tandaan:
 
 - Bawat push sa `main` ay kusang dine-deploy ng Render. Dahil may disk, ilang segundong offline ang site sa bawat deploy.
-- Backup: araw-araw na kopya sa `/data/backups` (14 na araw), at may sariling araw-araw na snapshot ng disk ang Render (7 araw).
+- Sa cloud, bukas ang Owner Console sa address ng site, kaya mahalaga ang mahabang password ng owner (12+ character).
+- Backup: araw-araw na kopya sa `/data/backups` (pinakabagong 14, walang lampas 30 araw), at may sariling araw-araw na snapshot ng disk ang Render (7 araw).
 - Para dalhin ang data mula sa PC: kopyahin ang pinakabagong file sa `data/backups` papunta sa disk ng host bilang `/data/kwentako.db` habang nakahinto ang server doon (sa Render: `scp`, gamit ang SSH key na naka-save sa account mo).
 
 ### Mga environment variable
@@ -206,7 +208,7 @@ Health check: `GET /api/health` → `{"ok":true,"db":true}`.
 
 ### Pagkatapos mag-online
 
-1. Sa bagong database, mag-register gamit ang email na inilagay mo sa `KWENTAKO_OWNER_EMAIL`: iyon ang nagiging platform owner (Owner Console). Kapag walang `KWENTAKO_OWNER_EMAIL`, ang unang account ang owner, kaya ikaw dapat ang unang mag-register.
+1. Sa bagong database, mag-register gamit ang email na inilagay mo sa `KWENTAKO_OWNER_EMAIL`: iyon ang nagiging platform owner (Owner Console). Ang password ay dapat 12 character o higit pa. Kapag walang `KWENTAKO_OWNER_EMAIL`, ang unang account ang owner, kaya ikaw dapat ang unang mag-register.
 2. Sa Owner Console: punan ang GCash details at ang Operator details (lumalabas ang mga ito sa Terms at Privacy pages).
 3. Sa Ganap: ituro ang webhook sa `https://<address>/api/ganap/webhook` at i-save ang webhook secret sa Owner Console.
 4. Kopyahin ang `data/backups` sa ibang lugar paminsan-minsan (ibang drive o cloud).

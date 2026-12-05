@@ -3,7 +3,7 @@
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), assert = require('node:assert/strict');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kwentako-test-'));
 process.env.KWENTAKO_DATA = dir;
-const { server, publicServer, db } = require('./server.js');
+const { server, publicServer, db, backup } = require('./server.js');
 const Tax = require('./public/tax.js');
 
 let base, jar = '';
@@ -21,7 +21,7 @@ async function envCheck() {
   await new Promise((r) => publicServer.listen(0, '127.0.0.1', r));
   const pub = 'http://127.0.0.1:' + publicServer.address().port;
   const reg = async (root, email, headers = {}) => {
-    const r = await fetch(root + '/api/register', { method: 'POST', headers: Object.assign({ 'Content-Type': 'application/json' }, headers), body: JSON.stringify({ firm: 'Firm of ' + email, name: 'N', email, password: 'password123', agree: true }) });
+    const r = await fetch(root + '/api/register', { method: 'POST', headers: Object.assign({ 'Content-Type': 'application/json' }, headers), body: JSON.stringify({ firm: 'Firm of ' + email, name: 'N', email, password: 'password1234', agree: true }) });
     const c = (r.headers.get('set-cookie') || '').split(';')[0];
     return { status: r.status, me: await (await fetch(root + '/api/me', { headers: Object.assign({ cookie: c }, headers) })).json() };
   };
@@ -69,7 +69,7 @@ async function envCheck() {
 
   // --- auth & plan limits ---
   assert.equal((await call('GET', '/api/me')).status, 401);
-  await ok('POST', '/api/register', { agree: true, firm: 'Test CPA', name: 'Ana Test', email: 'ana@test.ph', password: 'password1' });
+  await ok('POST', '/api/register', { agree: true, firm: 'Test CPA', name: 'Ana Test', email: 'ana@test.ph', password: 'owner-pass-001' });
   let me = await ok('GET', '/api/me');
   assert.equal(me.firm.plan, 'free'); assert.equal(me.user.is_owner, true);
   const y = new Date().getFullYear();
@@ -297,13 +297,14 @@ async function envCheck() {
   await ok('DELETE', C + '/sales/' + openSale.id);
   assert.equal((await call('PUT', C + '/lock', { lock_date: `${y + 5}-01-01` })).status, 400);
   await ok('PUT', C + '/lock', { lock_date: '' });
-  assert.equal((await call('POST', '/api/login', { email: 'ana@test.ph', password: 'password1' }, false)).status, 200);
+  assert.equal((await call('POST', '/api/login', { email: 'ana@test.ph', password: 'owner-pass-001' }, false)).status, 200);
   const log = await ok('GET', '/api/audit');
   for (const a of ['Recorded a sale', 'Changed the books lock date', `Deleted sale #${openSale.id}`, 'Signed in']) assert.ok(log.some((r) => r.action === a), 'audit has: ' + a);
   assert.equal(JSON.stringify(log).includes('password'), false);
   assert.equal((await call('POST', '/api/password', { current: 'nope', password: 'newpassword1' })).status, 400);
-  await ok('POST', '/api/password', { current: 'password1', password: 'newpassword1' });
-  assert.equal((await call('POST', '/api/login', { email: 'ana@test.ph', password: 'password1' }, false)).status, 401);
+  assert.equal((await call('POST', '/api/password', { current: 'owner-pass-001', password: 'short-pw-11' })).status, 400); // the owner needs 12+ characters
+  await ok('POST', '/api/password', { current: 'owner-pass-001', password: 'newpassword1' });
+  assert.equal((await call('POST', '/api/login', { email: 'ana@test.ph', password: 'owner-pass-001' }, false)).status, 401);
   assert.equal((await call('POST', '/api/login', { email: 'ana@test.ph', password: 'newpassword1' }, false)).status, 200);
   assert.equal((await ok('GET', '/api/me')).user.email, 'ana@test.ph');                                 // the current session survives the change
   const benF = (await ok('GET', '/api/owner')).firms.find((f) => f.email === 'ben@test.ph');
@@ -370,6 +371,269 @@ async function envCheck() {
   const child = require('node:child_process').spawnSync(process.execPath, [__filename, 'env-check'], { env: Object.assign({}, process.env, { KWENTAKO_OWNER_EMAIL: ' Boss@Test.ph ', KWENTAKO_IP_HEADER: 'CF-Connecting-IP' }), encoding: 'utf8' });
   assert.ok(child.status === 0 && /env-check ok/.test(child.stdout), 'env-check failed: ' + child.stdout + child.stderr);
   t('cloud settings: pinned owner email, visitor address from the named header');
+
+  // --- fixes from the pre-deploy audit: one check per finding ---
+  await new Promise((r) => publicServer.listen(0, '127.0.0.1', r));
+  const pub2 = 'http://127.0.0.1:' + publicServer.address().port, own = jar;
+  const H = async (method, url, body, cookie, headers = {}, root = base) => {
+    const r = await fetch(root + url, { method, headers: Object.assign(method === 'GET' ? {} : { 'Content-Type': 'application/json' }, cookie ? { cookie } : {}, headers), body: method === 'GET' ? undefined : JSON.stringify(body || {}) });
+    const sc = r.headers.get('set-cookie'); let data = null; try { data = await r.json(); } catch { /* not JSON */ }
+    return { status: r.status, data, cookie: sc ? sc.split(';')[0] : null };
+  };
+  const OK = async (...a) => { const r = await H(...a); assert.equal(r.status, 200, a[0] + ' ' + a[1] + ' ' + JSON.stringify(r.data)); return r.data; };
+  let addr = 0;
+  const firmOf = async (name, pw = 'password-123') => { // a new firm signed up from its own internet address
+    const ip = `10.77.${++addr}.1`, email = name.toLowerCase().replace(/\W+/g, '') + '@audit.ph';
+    const r = await H('POST', '/api/register', { firm: name, name: name + ' Admin', email, password: pw, agree: true }, null, { 'X-Forwarded-For': ip }, pub2);
+    assert.equal(r.status, 200, JSON.stringify(r.data)); return { c: r.cookie, ip, email, pw };
+  };
+  const firmRow = async (email) => (await OK('GET', '/api/owner', null, own)).firms.find((f) => f.email === email);
+  const logOf = async (cookie) => (await OK('GET', '/api/audit', null, cookie)).map((r) => `${r.action}|${r.client || ''}`);
+  const daysTo = (d) => Math.round((new Date(d + 'T00:00:00') - new Date(new Date().toDateString())) / 864e5);
+
+  // ids are never handed out twice, and the log names only the firm's own clients
+  const spy = await firmOf('Spy Books'), vic = await firmOf('Victim Books');
+  const bait = (await OK('POST', '/api/clients', { name: 'Bait Client' }, spy.c)).id;
+  await OK('PUT', `/api/c/${bait}`, { name: 'Bait Client', address: 'x' }, spy.c);
+  await OK('DELETE', `/api/clients/${bait}`, null, spy.c);
+  const vc = (await OK('POST', '/api/clients', { name: 'Secret Clinic of Victim' }, vic.c)).id;
+  assert.notEqual(vc, bait);
+  const spyLog = await logOf(spy.c);
+  assert.ok(spyLog.includes('Deleted the client and all of its books|Bait Client') && spyLog.includes('Edited the client profile|Bait Client'), spyLog.join(' / '));
+  assert.equal(JSON.stringify(spyLog).includes('Secret Clinic'), false);
+  const gone = await firmOf('Leaving Firm'), goneId = (await firmRow(gone.email)).id;
+  await OK('POST', '/api/firm/delete', { password: gone.pw, confirm: 'Leaving Firm' }, gone.c);
+  const next = await firmOf('Next Firm');
+  assert.ok((await firmRow(next.email)).id > goneId);
+  assert.deepEqual(await logOf(next.c), []);                                                          // no leftover line from the firm that left
+
+  // "dry": true no longer hides a change; the firm sees what the platform did to it
+  await OK('PUT', `/api/owner/firms/${(await firmRow(vic.email)).id}`, { plan: 'pro', plan_expires: `${y + 1}-12-31` }, own);
+  await OK('POST', `/api/c/${vc}/sales`, { date: `${y}-02-01`, amount: 500, terms: 'cash', dry: true }, vic.c);
+  let vlog = await logOf(vic.c);
+  assert.ok(vlog.includes('Recorded a sale|Secret Clinic of Victim') && vlog.includes(`KwentaKo set the plan to Pro, active until ${y + 1}-12-31|`), vlog.join(' / '));
+  await OK('POST', `/api/c/${vc}/import`, { kind: 'sales', rows: [{ date: `${y}-02-02`, amount: 100 }], dry: true }, vic.c);
+  assert.equal((await logOf(vic.c)).some((a) => a.startsWith('Imported')), false);                    // a check that saves nothing is not a change
+  await OK('POST', `/api/c/${vc}/import`, { kind: 'sales', rows: [{ date: `${y}-02-02`, amount: 100 }] }, vic.c);
+  assert.ok((await logOf(vic.c)).includes('Imported 1 sales row(s) from CSV|Secret Clinic of Victim'));
+
+  // a second admin of the owner's firm cannot delete that firm
+  await OK('POST', '/api/users', { name: 'Cora', email: 'cora@test.ph', password: 'password-cora', role: 'admin' }, own);
+  const cora = (await H('POST', '/api/login', { email: 'cora@test.ph', password: 'password-cora' })).cookie;
+  assert.equal((await OK('GET', '/api/me', null, cora)).firm.owner_firm, true);
+  const coraDel = await H('POST', '/api/firm/delete', { password: 'password-cora', confirm: 'Test CPA' }, cora);
+  assert.equal(coraDel.status, 400); assert.match(coraDel.data.error, /platform owner/);
+
+  // other pages cannot act for a signed-in user
+  const ctr = await fetch(base + '/api/clients', { method: 'POST', headers: { 'Content-Type': 'text/plain; application/json', cookie: vic.c }, body: '{"name":"Sneaky"}' });
+  assert.equal(ctr.status, 415); await ctr.arrayBuffer();
+  for (const site of ['cross-site', 'same-site']) assert.equal((await H('POST', '/api/clients', { name: 'Sneaky' }, vic.c, { 'Sec-Fetch-Site': site })).status, 403);
+  await OK('POST', '/api/clients', { name: 'From the app' }, vic.c, { 'Sec-Fetch-Site': 'same-origin' });
+
+  // a password change ends every sign-in, a copied cookie included; this device gets a new one
+  const copied = vic.c, changed = await H('POST', '/api/password', { current: vic.pw, password: 'password-456' }, vic.c);
+  assert.equal(changed.status, 200); assert.ok(changed.cookie && changed.cookie !== copied);
+  assert.equal((await H('GET', '/api/me', null, copied)).status, 401);
+  vic.c = changed.cookie; vic.pw = 'password-456';
+  assert.equal((await H('GET', '/api/me', null, vic.c)).status, 200);
+
+  // wrong passwords are counted per account across addresses; the account holder's own address still gets in
+  const tgt = await firmOf('Guess Target');
+  for (let i = 0; i < 20; i++) assert.equal((await H('POST', '/api/login', { email: tgt.email, password: 'guess-' + i }, null, { 'X-Forwarded-For': `203.0.113.${100 + i}` }, pub2)).status, 401);
+  assert.equal((await H('POST', '/api/login', { email: tgt.email, password: tgt.pw }, null, { 'X-Forwarded-For': '203.0.113.200' }, pub2)).status, 429);
+  const back = await H('POST', '/api/login', { email: tgt.email, password: tgt.pw }, null, { 'X-Forwarded-For': tgt.ip }, pub2);
+  assert.equal(back.status, 200);
+  const tlog = await logOf(back.cookie);
+  assert.ok(tlog.some((a) => a.startsWith('Sign-in paused')) && tlog.includes(`Signed in from ${tgt.ip}|`), tlog.join(' / '));
+  const orc = await firmOf('Oracle Firm');
+  for (let i = 0; i < 10; i++) assert.equal((await H('POST', '/api/firm/delete', { password: 'wrong-' + i, confirm: 'x' }, orc.c)).status, 400);
+  assert.equal((await H('POST', '/api/firm/delete', { password: orc.pw, confirm: 'Oracle Firm' }, orc.c)).status, 429); // not a faster way to test passwords
+  const shut = await H('GET', '/api/owner', null, own, {}, pub2);
+  assert.equal(shut.status, 403); assert.match(shut.data.error, /public tunnel/);                     // Owner Console closed on this computer's tunnel
+
+  // billing: a switch keeps the value of unused days, a reference buys one term, deleted firms' payments stay on record
+  const pp = await firmOf('Prepaid Firm'), pid = (await firmRow(pp.email)).id;
+  const pendingOf = async (fid) => (await OK('GET', '/api/owner', null, own)).payments.find((x) => x.status === 'pending' && x.firm_id === fid);
+  await OK('POST', '/api/billing/pay', { plan: 'pro', months: 12, ref_no: 'GC-P-0001' }, pp.c);
+  await OK('POST', `/api/owner/payments/${(await pendingOf(pid)).id}`, { action: 'approve' }, own);
+  assert.equal((await H('POST', '/api/billing/pay', { plan: 'firm', months: 12, ref_no: 'gc p 0001' }, pp.c)).status, 400);
+  assert.equal((await H('POST', '/api/billing/pay', { plan: 'pro', months: 1, ref_no: 'GC-P-0001' }, vic.c)).status, 400);
+  await OK('POST', '/api/billing/pay', { plan: 'firm', months: 1, ref_no: 'GC-P-0002' }, pp.c);
+  await OK('POST', `/api/owner/payments/${(await pendingOf(pid)).id}`, { action: 'approve' }, own);
+  const switched = await firmRow(pp.email);
+  assert.equal(switched.plan, 'firm');
+  assert.ok(daysTo(switched.plan_expires) > 150 && daysTo(switched.plan_expires) < 200, switched.plan_expires); // about 141 days of Pro value + 1 month of Firm
+  db.prepare('INSERT INTO billing(firm_id,plan,months,amount,ref_no,created_at) VALUES(?,?,?,?,?,?)').run(pid, 'firm', 12, 1299000, 'GC-P-0002', new Date().toISOString()); // a repeat saved before references were checked
+  const repeat = await pendingOf(pid);
+  assert.equal(repeat.repeat, true);
+  assert.equal((await H('POST', `/api/owner/payments/${repeat.id}`, { action: 'approve' }, own)).status, 400);
+  await OK('POST', `/api/owner/payments/${repeat.id}`, { action: 'reject', note: 'repeat' }, own);
+  const revBefore = (await OK('GET', '/api/owner', null, own)).revenue;
+  await OK('POST', '/api/firm/delete', { password: pp.pw, confirm: 'Prepaid Firm' }, pp.c);
+  const ownAfter = await OK('GET', '/api/owner', null, own);
+  assert.equal(ownAfter.revenue, revBefore);
+  assert.ok(ownAfter.archived.some((a) => a.firm_name === 'Prepaid Firm' && a.ref_no === 'GC-P-0001'));
+  assert.equal(ownAfter.pending_count, ownAfter.payments.filter((x) => x.status === 'pending').length);
+  const flood = await firmOf('Flood Payer');
+  for (let i = 0; i < 5; i++) assert.equal((await H('POST', '/api/billing/pay', { plan: 'pro', months: 1, ref_no: '1' }, flood.c)).status, 400);
+  assert.equal((await H('POST', '/api/billing/pay', { plan: 'pro', months: 1, ref_no: 'GC-FLOOD-1' }, flood.c)).status, 429);
+
+  // Ganap: never replaces another paid plan; a notice that does not say "paid" activates nothing but is kept for the owner
+  const gf = await firmOf('Ganap Firm');
+  await OK('PUT', `/api/owner/firms/${(await firmRow(gf.email)).id}`, { plan: 'firm', plan_expires: `${y + 1}-06-30` }, own);
+  assert.equal((await hook(paid('G-CLASH', gf.email))).data.status, 'unmatched');
+  assert.equal((await firmRow(gf.email)).plan, 'firm');
+  assert.match((await OK('GET', '/api/owner', null, own)).ganap.events.find((e) => e.ref === 'G-CLASH').detail, /is on Firm until/);
+  const bare = paid('G-BARE', 'pia@test.ph'); delete bare.event; delete bare.status;
+  assert.equal((await hook(bare)).data.ignored, true);
+  assert.equal((await OK('GET', '/api/owner', null, own)).ganap.events.find((e) => e.ref === 'G-BARE').status, 'ignored');
+  await OK('POST', '/api/owner/ganap/G-BARE', { action: 'dismiss' }, own);
+  const late = paid('G-BARE', 'pia@test.ph'); late.status = 'PAID';
+  assert.equal((await hook(late)).data.status, 'activated');                                        // the real "paid" notice still counts later
+
+  // CSV import: a cell that is not understood stops its row; repeats are flagged
+  const vcl = (await OK('POST', '/api/clients', { name: 'Import VAT Co', tax_type: 'vat', entity_type: 'corporation' }, vic.c)).id;
+  const rows3 = [{ date: `${y}-03-01`, invoice_no: 'X-1', amount: 100000, vat_class: 'zero-rated' }, { date: `${y}-03-02`, invoice_no: 'X-2', amount: 50000, vat_class: 'VAT exempt', terms: 'credit' },
+    { date: `${y}-03-03`, invoice_no: 'X-3', amount: 11200, vat_inclusive: 'inclusive' }];
+  const chk = await OK('POST', `/api/c/${vcl}/import`, { kind: 'sales', dry: true, rows: rows3.concat([{ date: `${y}-03-04`, invoice_no: 'X-4', amount: 1000, terms: 'Net 30' }, { date: `${y}-03-05`, invoice_no: 'X-1', amount: 1000, vat_class: 'nonvat' }]) }, vic.c);
+  assert.deepEqual(chk.errors.map((e) => e.row), [5, 6]); assert.deepEqual(chk.warnings.map((w) => w.row), [6]);
+  assert.equal((await OK('POST', `/api/c/${vcl}/import`, { kind: 'sales', rows: rows3 }, vic.c)).imported, 3);
+  const st = await OK('GET', `/api/c/${vcl}/sales?from=${y}-03-01&to=${y}-03-31`, null, vic.c), inv = (no) => st.find((s) => s.invoice_no === no);
+  assert.equal(inv('X-1').vat_class, 'zero'); assert.equal(inv('X-1').vat, 0); assert.equal(inv('X-2').vat_class, 'exempt'); assert.equal(inv('X-2').terms, 'credit');
+  assert.equal(inv('X-3').gross, 11200); assert.equal(inv('X-3').net, 10000);
+  assert.equal((await OK('POST', `/api/c/${vcl}/import`, { kind: 'sales', rows: rows3, dry: true }, vic.c)).warnings.length, 3);
+  const pchk = await OK('POST', `/api/c/${vcl}/import`, { kind: 'purchases', dry: true, rows: [{ date: `${y}-03-06`, supplier: 'S', amount: 1120, account_code: '6050', category: 'Service' }, { date: `${y}-03-06`, supplier: 'S', amount: 1120, account_code: '6050', category: 'misc' }] }, vic.c);
+  assert.deepEqual(pchk.errors.map((e) => e.row), [3]);
+
+  // deadlines: editing a profile keeps other years and typed notes; the Filing Center form keeps the notes too
+  const dk = (await OK('POST', '/api/clients', { name: 'Deadline Client', tax_type: 'vat', has_employees: true }, vic.c)).id;
+  const lastYear = (await OK('GET', `/api/c/${dk}/filings?year=${y - 1}`, null, vic.c)).length;
+  const noted = (await OK('GET', `/api/c/${dk}/filings?year=${y}`, null, vic.c)).find((f) => f.status === 'pending' && f.form === '2550Q');
+  await OK('PUT', `/api/c/${dk}/filings/${noted.id}`, { status: 'pending', notes: 'keep me' }, vic.c);
+  await OK('PUT', `/api/c/${dk}`, { name: 'Deadline Client', tax_type: 'vat', has_employees: true, address: 'New address' }, vic.c);
+  assert.equal((await OK('GET', `/api/c/${dk}/filings?year=${y - 1}`, null, vic.c)).length, lastYear);
+  const noteOf = async () => (await OK('GET', `/api/c/${dk}/filings?year=${y}`, null, vic.c)).find((f) => f.id === noted.id).notes;
+  assert.equal(await noteOf(), 'keep me');
+  await OK('PUT', `/api/c/${dk}/filings/${noted.id}`, { status: 'filed', filed_date: `${y}-01-05`, amount: '', ref_no: 'R-9' }, vic.c);
+  assert.equal(await noteOf(), 'keep me');
+  await OK('PUT', `/api/c/${dk}`, { name: 'Deadline Client', tax_type: 'vat', has_employees: false }, vic.c);
+  assert.equal((await OK('GET', `/api/c/${dk}/filings?year=${y}`, null, vic.c)).some((f) => f.form === '1601-C' && f.status === 'pending'), false);
+
+  // books: the journal list says how many entries there are; statements are reconciled in date order; money moves through cash accounts
+  const jr = await OK('GET', `/api/c/${vcl}/journals?from=${y}-01-01&to=${y}-12-31`, null, vic.c);
+  assert.ok(Array.isArray(jr.entries) && jr.total === jr.entries.length && jr.total >= 3);
+  const vAccts = await OK('GET', `/api/c/${vcl}/accounts`, null, vic.c), vA = (code) => vAccts.find((a) => a.code === code).id;
+  const items = (await OK('GET', `/api/c/${vcl}/recon?account=${vA('1000')}&date=${y}-03-31`, null, vic.c)).items;
+  await OK('POST', `/api/c/${vcl}/recon`, { account_id: vA('1000'), date: `${y}-03-31`, stmt_balance: Math.round(items.reduce((s, l) => s + l.debit - l.credit, 0) * 100) / 100, line_ids: items.map((l) => l.id) }, vic.c);
+  const early = await H('POST', `/api/c/${vcl}/recon`, { account_id: vA('1000'), date: `${y}-02-28`, stmt_balance: 0, line_ids: [] }, vic.c);
+  assert.equal(early.status, 400); assert.match(early.data.error, /already reconciled through/);
+  const crSale = (await OK('POST', `/api/c/${vcl}/sales`, { date: `${y}-04-10`, invoice_no: 'CR-1', amount: 1000, terms: 'credit' }, vic.c)).id;
+  const toRent = await H('POST', `/api/c/${vcl}/payments`, { kind: 'sale', doc_id: crSale, date: `${y}-04-11`, amount: 100, cash_account_id: vA('6020') }, vic.c);
+  assert.equal(toRent.status, 400); assert.match(toRent.data.error, /cash or bank/);
+
+  // the sample client does not use up the Free plan; the month starts at midnight Philippine time
+  const smp = await firmOf('Sample Firm');
+  await OK('POST', '/api/demo', null, smp.c);
+  assert.equal((await OK('GET', '/api/me', null, smp.c)).usage.tx, 0);
+  const smpClient = (await OK('GET', '/api/clients', null, smp.c))[0].id, now0 = new Date();
+  db.prepare("INSERT INTO journals(client_id,date,source,created_at) VALUES(?,?,'manual',?)").run(smpClient, `${y}-01-01`, new Date(now0.getFullYear(), now0.getMonth(), 1, 0, 30).toISOString());
+  assert.equal((await OK('GET', '/api/me', null, smp.c)).usage.tx, 1);
+
+  // the Activity Log: support's password reset shows in the firm's own log, older entries can be loaded, the export carries the log
+  const reset2 = await OK('POST', `/api/owner/firms/${(await firmRow(vic.email)).id}/reset-password`, {}, own);
+  vic.c = (await H('POST', '/api/login', { email: vic.email, password: reset2.temp })).cookie;
+  const fullLog = await OK('GET', '/api/audit', null, vic.c);
+  assert.ok(fullLog.some((r) => r.action === `KwentaKo support reset the password of ${vic.email}`));
+  const older = await OK('GET', '/api/audit?before=' + fullLog[1].id, null, vic.c);
+  assert.ok(older.length > 0 && older.every((r) => r.id < fullLog[1].id));
+  assert.ok((await OK('GET', '/api/export', null, vic.c)).activity_log.length >= fullLog.length);
+
+  // what reaches page headings and DAT files is checked; "Add team member" cannot test long lists of emails
+  assert.equal((await H('POST', '/api/clients', { region: 'intl', name: 'Base Tag Ltd', country: 'X', currency: 'USD', tax_name: '<base href=//a.b>', tax_rate: 5 }, vic.c)).status, 400);
+  assert.equal((await H('POST', `/api/c/${vcl}/purchases`, { date: `${y}-04-12`, contact_name: 'S', amount: 1000, account_id: vA('6050'), atc: 'WC1,9', ewt_rate: 1, terms: 'credit' }, vic.c)).status, 400);
+  await OK('POST', `/api/c/${vcl}/sales`, { date: `${y}-04-12`, invoice_no: 'AT-1', amount: 1000, cwt_rate: 1, cwt_atc: 'wc-158', terms: 'credit' }, vic.c);
+  assert.equal((await OK('GET', `/api/c/${vcl}/sales?from=${y}-04-12&to=${y}-04-12`, null, vic.c)).find((s) => s.invoice_no === 'AT-1').cwt_atc, 'WC158');
+  for (let i = 0; i < 20; i++) assert.equal((await H('POST', '/api/users', { name: 'P', email: 'ana@test.ph', password: 'password-1' }, vic.c)).status, 400);
+  assert.equal((await H('POST', '/api/users', { name: 'P', email: 'ana@test.ph', password: 'password-1' }, vic.c)).status, 429);
+
+  // backups: nothing older than 30 days stays
+  const bdir = path.join(dir, 'backups'); fs.mkdirSync(bdir, { recursive: true });
+  fs.writeFileSync(path.join(bdir, 'kwentako-2001-01-01.db'), 'old');
+  backup();
+  const keptB = fs.readdirSync(bdir);
+  assert.ok(!keptB.includes('kwentako-2001-01-01.db') && keptB.length === 1, keptB.join(','));
+  t('audit fixes: ids, activity log, sign-in limits, cross-site requests, billing, Ganap, CSV import, deadlines, books, backups');
+
+  // --- second round: what the verification of those fixes found ---
+  // a browser that signed in before keeps getting in while strangers guess the password; a new browser waits
+  const devReg = await fetch(pub2 + '/api/register', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '10.88.0.1' }, body: JSON.stringify({ firm: 'Device Firm', name: 'Dee', email: 'device@audit.ph', password: 'password-dev', agree: true }) });
+  const devSet = devReg.headers.getSetCookie(); await devReg.arrayBuffer();
+  assert.equal(devReg.status, 200); assert.ok(devSet[0].startsWith('kk_sid='));
+  const devLine = devSet.find((c) => c.startsWith('kk_dev=')), devCookie = devLine.split(';')[0];
+  assert.match(devLine, /HttpOnly/); assert.match(devLine, /Secure/); assert.match(devLine, /Path=\/api\//);
+  for (let i = 0; i < 20; i++) assert.equal((await H('POST', '/api/login', { email: 'device@audit.ph', password: 'guess-' + i }, null, { 'X-Forwarded-For': `198.51.100.${i + 1}` }, pub2)).status, 401);
+  assert.equal((await H('POST', '/api/login', { email: 'device@audit.ph', password: 'password-dev' }, null, { 'X-Forwarded-For': '192.0.2.77' }, pub2)).status, 429);
+  const devBack = await H('POST', '/api/login', { email: 'device@audit.ph', password: 'password-dev' }, devCookie, { 'X-Forwarded-For': '192.0.2.78' }, pub2); // same browser, new address (phone data)
+  assert.equal(devBack.status, 200, JSON.stringify(devBack.data));
+  db.prepare("DELETE FROM sessions WHERE user_id=(SELECT id FROM users WHERE email='device@audit.ph')").run();
+  assert.equal((await H('POST', '/api/login', { email: 'device@audit.ph', password: 'password-dev' }, 'kk_dev=' + 'a'.repeat(48), { 'X-Forwarded-For': '192.0.2.79' }, pub2)).status, 429); // a made-up device cookie is worth nothing
+  // at most 10 sign-ins per user stay alive
+  for (let i = 0; i < 12; i++) await OK('POST', '/api/login', { email: 'device@audit.ph', password: 'password-dev' }, devCookie, { 'X-Forwarded-For': `192.0.2.${100 + i}` }, pub2);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM sessions WHERE user_id=(SELECT id FROM users WHERE email='device@audit.ph')").get().n, 10);
+  // a password that is not text is just wrong, not a server error
+  assert.equal((await H('POST', '/api/login', { email: 'nobody@audit.ph', password: { toString: 1 } })).status, 401);
+  assert.equal((await H('POST', '/api/register', { firm: 'F', name: 'N', email: 'obj@audit.ph', password: { a: 1 }, agree: true }, null, { 'X-Forwarded-For': '10.89.0.1' }, pub2)).status, 400);
+  // one IPv6 /64 counts as one visitor for sign-up limits
+  const v6 = [];
+  for (let i = 1; i <= 11; i++) v6.push((await H('POST', '/api/register', { firm: 'Six ' + i, name: 'N', email: `six${i}@audit.ph`, password: 'password-6', agree: true }, null, { 'X-Forwarded-For': `2001:db8:5:6:${i}::${i}` }, pub2)).status);
+  assert.deepEqual(v6.slice(-2), [200, 429], v6.join(','));
+  assert.equal((await H('POST', '/api/register', { firm: 'Six other', name: 'N', email: 'six-other@audit.ph', password: 'password-6', agree: true }, null, { 'X-Forwarded-For': '2001:db8:5:7::1' }, pub2)).status, 200);
+
+  // payment ids are never handed out twice, so a stale Approve cannot hit a newer payment
+  const p1 = await firmOf('Payer One'), p1id = (await firmRow(p1.email)).id;
+  await OK('POST', '/api/billing/pay', { plan: 'pro', months: 1, ref_no: 'GC-ONE-1' }, p1.c);
+  const p1pay = (await pendingOf(p1id)).id;
+  await OK('POST', '/api/firm/delete', { password: p1.pw, confirm: 'Payer One' }, p1.c);
+  const p2 = await firmOf('Payer Two');
+  await OK('POST', '/api/billing/pay', { plan: 'firm', months: 12, ref_no: 'GC-TWO-1' }, p2.c);
+  assert.ok((await pendingOf((await firmRow(p2.email)).id)).id > p1pay);
+  assert.equal((await H('POST', `/api/owner/payments/${p1pay}`, { action: 'approve' }, own)).status, 400);
+
+  // a profile change applies from this year on: last year's deadlines stay exactly as they were
+  const py = (await OK('POST', '/api/clients', { name: 'Past Year Co', tax_type: 'nonvat', has_employees: true }, vic.c)).id;
+  db.prepare("INSERT INTO filings(client_id,form,period,descr,due_date) VALUES(?,'1601-C',?,'x',?)").run(py, `${y - 1} Dec`, `${y}-01-15`);
+  db.prepare("INSERT INTO filings(client_id,form,period,descr,due_date) VALUES(?,'2551Q',?,'x',?)").run(py, `${y - 1} Q4`, `${y}-01-25`);
+  const pastOf = async () => (await OK('GET', `/api/c/${py}/filings?year=${y - 1}`, null, vic.c)).map((f) => f.form + ' ' + f.period).sort().join(',');
+  const pastBefore = await pastOf();
+  await OK('PUT', `/api/c/${py}`, { name: 'Past Year Co', tax_type: 'vat', has_employees: false }, vic.c);
+  assert.equal(await pastOf(), pastBefore);
+  assert.ok((await OK('GET', `/api/c/${py}/filings?year=${y}`, null, vic.c)).some((f) => f.form === '2550Q'));
+
+  // an international client whose tax name an older version allowed can still be edited
+  const oldTn = (await OK('POST', '/api/clients', { region: 'intl', name: 'Old Name Ltd', country: 'US', currency: 'USD', tax_name: 'Sales Tax', tax_rate: 7 }, vic.c)).id;
+  db.prepare("UPDATE clients SET tax_name='Sales; Use Tax' WHERE id=?").run(oldTn);
+  await OK('PUT', `/api/c/${oldTn}`, { name: 'Old Name Ltd', country: 'US', currency: 'USD', tax_name: 'Sales; Use Tax', tax_rate: 7, notes: 'edited' }, vic.c);
+  await OK('PUT', `/api/c/${oldTn}`, { name: 'Old Name Ltd', country: 'US', currency: 'USD', tax_name: "Gov't GST & HST", tax_rate: 7 }, vic.c);
+  assert.equal((await H('PUT', `/api/c/${oldTn}`, { name: 'Old Name Ltd', country: 'US', currency: 'USD', tax_name: '<b>x</b>', tax_rate: 7 }, vic.c)).status, 400);
+
+  // a cut-off download closes its file; a cut-off upload is not a server error
+  const net = require('node:net');
+  await new Promise((resolve) => { const s = net.connect(server.address().port, '127.0.0.1', () => { s.write('GET /app.js HTTP/1.1\r\nHost: x\r\n\r\n'); s.once('data', () => { s.destroy(); setTimeout(resolve, 100); }); }); });
+  const errs = []; const ce = console.error; console.error = (...a) => errs.push(a.join(' '));
+  await new Promise((resolve) => { const s = net.connect(server.address().port, '127.0.0.1', () => { s.write('POST /api/login HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: 500\r\n\r\n{"email":'); setTimeout(() => { s.destroy(); setTimeout(resolve, 150); }, 50); }); });
+  console.error = ce;
+  assert.deepEqual(errs, []);
+  assert.equal(server.timeout, 120000);
+
+  // a log line from before a firm existed is not shown to it (left behind by the old version, which reused firm ids)
+  const lf = await firmOf('Late Firm'), lfId = (await firmRow(lf.email)).id;
+  db.prepare("INSERT INTO audit(firm_id,user_name,action,at) VALUES(?,?,?,?)").run(lfId, 'Someone Else', 'POST firm/delete', '2000-01-01T00:00:00.000Z');
+  db.prepare("DELETE FROM settings WHERE key='mig_audit_age'").run();
+  db.prepare("DELETE FROM audit WHERE firm_id<>0 AND at < (SELECT created_at FROM firms f WHERE f.id=audit.firm_id)").run(); // what start-up runs once
+  assert.equal((await logOf(lf.c)).some((a) => a.startsWith('POST firm/delete')), false);
+  assert.ok(require('node:fs').readFileSync(path.join(__dirname, 'server.js'), 'utf8').includes("setting('mig_audit_age')"));
+  publicServer.close();
+  t('second audit round: device cookies, session cap, IPv6 limits, payment ids, past-year deadlines, old tax names, cut-off requests, old log lines');
 
   console.log(`\nAll ${n} test groups passed.`);
   server.close(); db.close();

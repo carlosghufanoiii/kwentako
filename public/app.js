@@ -23,10 +23,13 @@ async function api(method, url, body) {
   const r = await fetch(url, opt);
   const data = await r.json().catch(() => ({}));
   if (r.ok) return data;
-  if (r.status === 401 && S.me) location.reload();
-  if (data.upgrade) upgradePrompt(data.error);
-  throw new Error(data.error || 'Request failed');
+  if (r.status === 401 && S.me) { try { sessionStorage.kk_expired = '1'; } catch { /* private mode */ } location.reload(); }
+  const err = new Error(data.error || 'Request failed');
+  if (data.upgrade) { upgradePrompt(data.error); err.shown = true; }
+  throw err;
 }
+// An action whose failure no handler catches still tells the user why it did not happen.
+window.addEventListener('unhandledrejection', (e) => { const r = e.reason; if (r && r.message && !r.shown) toast(r.message); });
 const qs = (o) => '?' + new URLSearchParams(o).toString();
 const C = (p) => `/api/c/${S.cid}${p}`;
 
@@ -79,7 +82,11 @@ function table(cols, rows, opts = {}) {
 function exportCsv(name) {
   if (!has('export')) return upgradePrompt('CSV export is available on the Pro and Firm plans.');
   const t = Q('#main table'); if (!t) return toast('Nothing to export');
-  const csv = QA('tr', t).map((tr) => QA('th,td', tr).map((td) => { let x = td.innerText.trim(); if (td.classList.contains('n')) x = x.replace(/,/g, ''); return '"' + x.replace(/"/g, '""') + '"'; }).join(',')).join('\r\n');
+  const csv = QA('tr', t).map((tr) => QA('th,td', tr).map((td) => {
+    let x = td.innerText.trim(); if (td.classList.contains('n')) x = x.replace(/,/g, '');
+    if (x.length > 1 && /^[=+\-@\t\r]/.test(x) && !/^[-+]?\d+(\.\d+)?%?$/.test(x)) x = "'" + x; // Excel must not run a cell as a formula
+    return '"' + x.replace(/"/g, '""') + '"';
+  }).join(',')).join('\r\n');
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv' })); a.download = `${name}.csv`; a.click(); URL.revokeObjectURL(a.href);
 }
@@ -175,9 +182,13 @@ function shell() {
 }
 async function refreshMe() { S.me = await api('GET', '/api/me'); S.ebir = await api('GET', '/api/ebir').catch(() => null); S.clients = await api('GET', '/api/clients'); if (!client()) { S.cid = S.clients[0] ? S.clients[0].id : null; if (S.cid) localStorage.kk_cid = S.cid; } }
 async function boot() {
+  let expired = false; try { expired = sessionStorage.kk_expired === '1'; delete sessionStorage.kk_expired; } catch { /* private mode */ }
   try { await refreshMe(); } catch { S.me = null; }
   Q('#landing').hidden = !!S.me; Q('#app').hidden = !S.me;
-  if (S.me) render(); else setAuthMode('register');
+  if (S.me) return render();
+  // signed out in the middle of work: show the sign-in form, not the sign-up form
+  setAuthMode(expired ? 'login' : 'register');
+  if (expired) Q('#authErr').textContent = 'Your session has ended. Please sign in again.';
 }
 const VIEWS = {};
 async function render() {
@@ -321,7 +332,7 @@ VIEWS['c/sales'] = async () => {
     { k: 'cash_account_id', label: 'Deposit to (cash sales)', type: 'select', options: cashOpts() }],
     onSubmit: async (v) => { await api('POST', C('/sales'), v); await refreshMe(); render(); toast('Sale posted'); } });
   QA('[data-pay]').forEach((b) => (b.onclick = () => payForm('sale', rows.find((r) => r.id == b.dataset.pay))));
-  QA('[data-del]').forEach((b) => (b.onclick = async () => { if (confirm('Delete this sale and its journal entries?')) { await api('DELETE', C('/sales/' + b.dataset.del)); render(); } }));
+  QA('[data-del]').forEach((b) => (b.onclick = async () => { if (confirm('Delete this sale and its journal entries?')) { try { await api('DELETE', C('/sales/' + b.dataset.del)); render(); } catch (err) { toast(err.message); } } }));
 };
 VIEWS['c/purchases'] = async () => {
   const rows = await api('GET', C('/purchases') + qs({ from: S.from, to: S.to }));
@@ -350,7 +361,7 @@ VIEWS['c/purchases'] = async () => {
     return form;
   };
   QA('[data-pay]').forEach((b) => (b.onclick = () => payForm('purchase', rows.find((r) => r.id == b.dataset.pay))));
-  QA('[data-del]').forEach((b) => (b.onclick = async () => { if (confirm('Delete this document and its journal entries?')) { await api('DELETE', C('/purchases/' + b.dataset.del)); render(); } }));
+  QA('[data-del]').forEach((b) => (b.onclick = async () => { if (confirm('Delete this document and its journal entries?')) { try { await api('DELETE', C('/purchases/' + b.dataset.del)); render(); } catch (err) { toast(err.message); } } }));
 };
 
 /* ---------- Pro: CSV import ---------- */
@@ -379,15 +390,17 @@ function parseCsv(text) {
 function importDialog(kind) {
   if (!has('import')) return upgradePrompt('CSV import is available on the Pro and Firm plans.');
   const cols = IMPORT_COLS[kind], label = kind === 'sales' ? 'sales' : 'purchases and expenses';
+  const noVat = kind === 'sales' && (client() || {}).tax_type !== 'vat'; // sales of a client that is not VAT-registered carry no VAT
   const box = modal(`<h2>Import ${label} from CSV</h2>
     <p class="muted">Save your Excel sheet as CSV with these column names in the first row. Up to 500 rows per file. Nothing is saved until every row passes.</p>
-    <div class="info" style="font-size:13px"><b>Columns:</b> ${cols.join(', ')}<br><b>Required:</b> date (YYYY-MM-DD or MM/DD/YYYY), amount${kind === 'purchases' ? ', account_code' : ''}. <b>vat_class:</b> vatable, zero, exempt${kind === 'purchases' ? ', nonvat' : ''}. <b>terms:</b> cash or credit. <b>account_code</b> is the code from the Chart of Accounts.</div>
+    <div class="info" style="font-size:13px"><b>Columns:</b> ${cols.join(', ')}<br><b>Required:</b> date (YYYY-MM-DD or MM/DD/YYYY), amount${kind === 'purchases' ? ', account_code' : ''}. <b>vat_class:</b> ${noVat ? 'leave blank (this client is not VAT-registered)' : 'vatable, zero, exempt' + (kind === 'purchases' ? ', nonvat' : '')}. <b>vat_inclusive:</b> yes or no. <b>terms:</b> cash or credit${kind === 'purchases' ? '. <b>category:</b> goods, services or capital' : ''}. <b>account_code</b> is the code from the Chart of Accounts. A value that is not understood stops the row; blank uses the default.</div>
     <div class="bar" style="margin:12px 0"><button class="btn ghost small" id="impTpl">Download template</button><input type="file" id="impFile" accept=".csv,text/csv"></div>
     <div id="impOut"></div>
     <div class="actions"><button class="btn ghost" data-close>Close</button><button class="btn" id="impGo" disabled>Import</button></div>`, true);
   let rows = [];
   Q('#impTpl', box).onclick = () => {
-    const csv = [cols].concat(IMPORT_SAMPLE[kind]).map((r) => r.map((c) => '"' + String(c).replace(/"/g, '""') + '"').join(',')).join('\r\n');
+    const sample = IMPORT_SAMPLE[kind].map((r) => (noVat ? r.map((c, i) => (cols[i] === 'vat_class' ? '' : c)) : r));
+    const csv = [cols].concat(sample).map((r) => r.map((c) => '"' + String(c).replace(/"/g, '""') + '"').join(',')).join('\r\n');
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv' })); a.download = `kwentako-${kind}-template.csv`; a.click(); URL.revokeObjectURL(a.href);
   };
   Q('#impFile', box).onchange = async (e) => {
@@ -401,8 +414,11 @@ function importDialog(kind) {
       if (missing.length) throw new Error('Missing column(s): ' + missing.join(', '));
       rows = grid.slice(1).map((r) => Object.fromEntries(head.map((h, i) => [h, (r[i] || '').trim()]).filter(([h]) => cols.includes(h))));
       const res = await api('POST', C('/import'), { kind, rows, dry: true });
+      const warn = res.warnings || [];
       out.innerHTML = `<div class="${res.errors.length ? 'note' : 'info'}"><b>${res.valid} of ${res.rows}</b> row(s) are ready, total ${cur()}${peso(res.total)}.${res.errors.length ? ` Fix the ${res.errors.length} row(s) below in your file, then choose it again.` : ''}${unknown.length ? `<br>Ignored column(s): ${esc(unknown.join(', '))}` : ''}</div>` +
-        (res.errors.length ? table([{ t: 'File row', n: 1, f: (x) => x.row }, { t: 'Problem', f: (x) => esc(x.error) }], res.errors.slice(0, 30)) + (res.errors.length > 30 ? `<p class="muted">…and ${res.errors.length - 30} more.</p>` : '') : '');
+        (res.errors.length ? table([{ t: 'File row', n: 1, f: (x) => x.row }, { t: 'Problem', f: (x) => esc(x.error) }], res.errors.slice(0, 30)) + (res.errors.length > 30 ? `<p class="muted">…and ${res.errors.length - 30} more.</p>` : '') : '') +
+        (warn.length ? `<div class="note" style="margin-top:10px"><b>Possible duplicates: ${warn.length} row(s).</b> Importing them posts them a second time. Remove them from the file unless they really are separate documents.</div>` +
+          table([{ t: 'File row', n: 1, f: (x) => x.row }, { t: 'Check', f: (x) => esc(x.warning) }], warn.slice(0, 30)) + (warn.length > 30 ? `<p class="muted">…and ${warn.length - 30} more.</p>` : '') : '');
       if (!res.errors.length) { go.disabled = false; go.textContent = `Import ${res.valid} row(s)`; }
     } catch (err) { out.innerHTML = `<div class="note">${esc(err.message)}</div>`; }
   };
@@ -458,10 +474,12 @@ VIEWS['c/recon'] = async () => {
 const BOOKS = { '': 'All entries', GJ: 'General Journal', SJ: 'Sales Journal', PJ: 'Purchase Journal', CRB: 'Cash Receipts Book', CDB: 'Cash Disbursements Book' };
 let bookSel = '';
 VIEWS['c/journal'] = async () => {
-  const js = await api('GET', C('/journals') + qs({ from: S.from, to: S.to, book: bookSel }));
+  const d = await api('GET', C('/journals') + qs({ from: S.from, to: S.to, book: bookSel })), js = d.entries;
   const rows = js.flatMap((j) => j.lines.map((l, i) => ({ j, l, first: i === 0 })));
+  // an incomplete book must say so on screen, on paper and before anyone exports it
+  const cut = d.total > js.length ? `<div class="note"><b>Incomplete:</b> this period has ${d.total.toLocaleString()} entries and only the newest ${js.length.toLocaleString()} are listed${js.length ? ` (from ${esc(js[js.length - 1].date)})` : ''}. Choose a shorter date range to see, print or export the earlier ones.</div>` : '';
   page('Journal & Books of Accounts', `<select id="book">${Object.entries(BOOKS).map(([k, v]) => `<option value="${k}"${k === bookSel ? ' selected' : ''}>${v}</option>`).join('')}</select>` + rangeBar() + tools('journal') + `<button class="btn" id="add">New journal entry</button>`,
-    table([{ t: 'Date', f: (r) => (r.first ? esc(r.j.date) : '') }, { t: 'Book', f: (r) => (r.first ? esc(r.j.book) : '') }, { t: 'Ref', f: (r) => (r.first ? esc(r.j.ref) : '') },
+    cut + table([{ t: 'Date', f: (r) => (r.first ? esc(r.j.date) : '') }, { t: 'Book', f: (r) => (r.first ? esc(r.j.book) : '') }, { t: 'Ref', f: (r) => (r.first ? esc(r.j.ref) : '') },
       { t: 'Account', f: (r) => `<span style="padding-left:${r.l.credit ? 22 : 0}px">${esc(r.l.code)} ${esc(r.l.name)}</span>${r.first && r.j.memo ? `<div class="muted">${esc(r.j.memo)}</div>` : ''}` },
       { t: 'Debit', n: 1, f: (r) => pesoZ(r.l.debit) }, { t: 'Credit', n: 1, f: (r) => pesoZ(r.l.credit) },
       { t: '', f: (r) => (r.first && r.j.source === 'manual' ? `<button class="btn danger small noprint" data-del="${r.j.id}">Delete</button>` : '') }],
@@ -469,7 +487,7 @@ VIEWS['c/journal'] = async () => {
   bindRange(render);
   Q('#book').onchange = (e) => { bookSel = e.target.value; render(); };
   Q('#add').onclick = journalForm;
-  QA('[data-del]').forEach((b) => (b.onclick = async () => { if (confirm('Delete this journal entry?')) { await api('DELETE', C('/journals/' + b.dataset.del)); render(); } }));
+  QA('[data-del]').forEach((b) => (b.onclick = async () => { if (confirm('Delete this journal entry?')) { try { await api('DELETE', C('/journals/' + b.dataset.del)); render(); } catch (err) { toast(err.message); } } }));
 };
 function journalForm() {
   const opts = '<option value="">Select account</option>' + acctOpts().map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join('');
@@ -485,9 +503,11 @@ function journalForm() {
   Q('#addLine', box).onclick = () => Q('#jls', box).insertAdjacentHTML('beforeend', line());
   Q('form', box).onsubmit = async (e) => {
     e.preventDefault();
-    const f = e.target;
+    const f = e.target, btn = Q('button.btn:not(.ghost)', f);
+    if (btn.disabled) return; btn.disabled = true; // a double click must not post the entry twice
     try { await api('POST', C('/journals'), { date: f.date.value, ref: f.ref.value, memo: f.memo.value, lines: read().filter((l) => l.account_id && (l.debit || l.credit)) }); closeModal(); await refreshMe(); render(); toast('Entry posted'); }
     catch (err) { Q('.err', f).textContent = err.message; }
+    finally { btn.disabled = false; }
   };
   tot();
 }
@@ -538,11 +558,11 @@ VIEWS['c/reports'] = async () => {
 
 /* ---------- client: BIR tax from books ---------- */
 let taxTab = 'income';
-const kv = (rows) => `<div class="tw"><table class="result"><tbody>${rows.map(([l, v, b]) => `<tr${b ? ' class="total"' : ''}><td>${l}</td><td class="n">${typeof v === 'number' ? peso(v) : v}</td></tr>`).join('')}</tbody></table></div>`;
+const kv = (rows) => `<div class="tw"><table class="result"><tbody>${rows.map(([l, v, b]) => `<tr${b ? ' class="total"' : ''}><td>${l}</td><td class="n">${typeof v === 'number' ? peso(v) : esc(v)}</td></tr>`).join('')}</tbody></table></div>`;
 const METHOD = { itemized: 'Itemized deductions', osd: 'OSD (40%)', '8pct': '8% option' };
 VIEWS['c/tax'] = async () => {
   const c = client(), p = qs({ year: S.year, q: S.q }), intl = isIntl(), TN = taxName(); let body = '';
-  const TABS = intl ? { vat: `${TN} Return`, ewt: 'Withholding Tax', cwt: 'Tax Withheld by Customers' } : { income: 'Income Tax', vat: 'VAT (2550Q)', pt: 'Percentage Tax (2551Q)', ewt: 'EWT (1601-EQ / QAP)', cwt: 'Tax Withheld by Customers (SAWT)', slsp: 'SLSP' };
+  const TABS = intl ? { vat: `${esc(TN)} Return`, ewt: 'Withholding Tax', cwt: 'Tax Withheld by Customers' } : { income: 'Income Tax', vat: 'VAT (2550Q)', pt: 'Percentage Tax (2551Q)', ewt: 'EWT (1601-EQ / QAP)', cwt: 'Tax Withheld by Customers (SAWT)', slsp: 'SLSP' };
   if (!TABS[taxTab]) taxTab = intl ? 'vat' : 'income';
   if (taxTab === 'income') {
     const r = await api('GET', C('/tax/income') + p), x = r.result, i = r.input;
@@ -567,7 +587,7 @@ VIEWS['c/tax'] = async () => {
       `<div class="cols"><div>${kv([...r.months.map((m) => [`Gross sales / receipts, ${m.month}`, m.gross]), ['Total taxable sales / receipts', r.gross, 1], ['Percentage tax due (3%)', r.tax, 1]])}</div><div></div></div>`;
   } else if (taxTab === 'ewt') {
     const r = await api('GET', C('/tax/ewt') + p);
-    body = `<h3>${intl ? 'Summary by rate' : 'Summary by ATC (1601-EQ)'}</h3>` + table([{ t: 'ATC', f: (x) => esc(x.atc) }, { t: 'Rate', n: 1, f: (x) => x.rate + '%' }, { t: 'Tax base', n: 1, f: (x) => peso(x.base) }, { t: 'Tax withheld', n: 1, f: (x) => peso(x.ewt) }], r.byAtc,
+    body = `<h3>${intl ? 'Summary by rate' : 'Summary by ATC (1601-EQ)'}</h3>` + table([{ t: 'ATC', f: (x) => esc(x.atc) }, { t: 'Rate', n: 1, f: (x) => Number(x.rate) + '%' }, { t: 'Tax base', n: 1, f: (x) => peso(x.base) }, { t: 'Tax withheld', n: 1, f: (x) => peso(x.ewt) }], r.byAtc,
       { empty: 'No expanded withholding tax this quarter.', foot: `<tr class="total"><td colspan="3">Total tax withheld for the quarter</td><td class="n">${peso(r.byAtc.reduce((s, x) => s + x.ewt, 0))}</td></tr>` }) +
       `<h3 style="margin-top:18px">${intl ? 'By payee' : 'Alphalist of payees (QAP)'}</h3>` + table([{ t: 'Payee', f: (x) => esc(x.name || '-') }, { t: 'TIN', f: (x) => esc(x.tin) }, { t: 'ATC', f: (x) => esc(x.atc) }, { t: 'Income payment', n: 1, f: (x) => peso(x.base) }, { t: 'Tax withheld', n: 1, f: (x) => peso(x.ewt) },
         { t: '', f: (x) => (x.contact_id && !intl ? `<button class="btn ghost small noprint" data-2307="${x.contact_id}">2307</button>` : '') }], r.bySupplier, { empty: 'No payees.' });
@@ -859,8 +879,19 @@ VIEWS.help = async () => {
 VIEWS.activity = async () => {
   if (S.me.user.role !== 'admin') return page('Activity Log', '', '<div class="card empty">Only the firm admin can see the activity log.</div>');
   const rows = await api('GET', '/api/audit');
-  page('Activity Log', tools('activity-log'), `<p class="muted">Every change made in your firm's account: who did it, when, and for which client. The newest 500 are shown.</p>` +
-    table([{ t: 'When', f: (r) => esc(r.at.slice(0, 16).replace('T', ' ')) }, { t: 'User', f: (r) => esc(r.user_name || '') }, { t: 'Client', f: (r) => esc(r.client || '') }, { t: 'What', f: (r) => esc(r.action) }], rows, { empty: 'Nothing recorded yet.' }));
+  // stored in UTC, shown in the clock of the device that is looking
+  const when = (at) => { const d = new Date(at); return isNaN(d) ? esc(at) : `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+  const draw = (more) => {
+    page('Activity Log', tools('activity-log'), `<p class="muted">Every change made in your firm's account: who did it, when, and for which client. Newest first; the full log is also part of "Download all data" under Team.</p>` +
+      table([{ t: 'When', f: (r) => when(r.at) }, { t: 'User', f: (r) => esc(r.user_name || '') }, { t: 'Client', f: (r) => esc(r.client || '') }, { t: 'What', f: (r) => esc(r.action) }], rows, { empty: 'Nothing recorded yet.' }) +
+      (more ? `<p class="noprint" style="margin-top:10px"><button class="btn ghost small" id="alMore">Load older entries</button></p>` : ''));
+    if (more) Q('#alMore').onclick = async () => {
+      const b = Q('#alMore'); if (!b || b.disabled) return; b.disabled = true; // a double click loads once
+      try { const last = rows[rows.length - 1].id, older = await api('GET', '/api/audit' + qs({ before: last })); rows.push(...older.filter((r) => r.id < last)); draw(older.length === 500); }
+      finally { b.disabled = false; }
+    };
+  };
+  draw(rows.length === 500);
 };
 function lockBar() {
   const c = client(), admin = S.me.user.role === 'admin', head = Q('#main .page-head');
@@ -877,10 +908,10 @@ function lockBar() {
 function teamExtras(admin) {
   return `<div class="card" style="margin-top:18px"><h3>Your password</h3><p class="muted" style="margin:4px 0 12px">Changing it signs you out on your other devices.</p><button class="btn ghost" id="pwMe">Change my password</button></div>` +
     (admin ? `<div class="card" style="margin-top:16px"><h3>Your firm's data</h3><p class="muted" style="margin:4px 0 12px">Download a full copy of everything your firm has stored here (clients, books, filings), or delete the firm account and all of its data for good. See the <a href="/privacy.html" target="_blank">Privacy Policy</a>.</p>
-      <div class="bar" style="justify-content:flex-start"><button class="btn ghost" id="dataExp">Download all data</button>${S.me.user.is_owner ? '' : '<button class="btn danger" id="dataDel">Delete firm account</button>'}</div></div>` : '');
+      <div class="bar" style="justify-content:flex-start"><button class="btn ghost" id="dataExp">Download all data</button>${S.me.firm.owner_firm ? '' : '<button class="btn danger" id="dataDel">Delete firm account</button>'}</div></div>` : '');
 }
 function bindTeamExtras(users) {
-  Q('#pwMe').onclick = () => openForm({ title: 'Change my password', submit: 'Change password', fields: [{ k: 'current', label: 'Current password', type: 'password', req: true, full: true }, { k: 'password', label: 'New password (8+ characters)', type: 'password', req: true, full: true }],
+  Q('#pwMe').onclick = () => openForm({ title: 'Change my password', submit: 'Change password', fields: [{ k: 'current', label: 'Current password', type: 'password', req: true, full: true }, { k: 'password', label: `New password (${S.me.user.is_owner ? 12 : 8}+ characters)`, type: 'password', req: true, full: true }],
     onSubmit: async (v) => { await api('POST', '/api/password', v); toast('Password changed'); } });
   QA('[data-rp]').forEach((b) => (b.onclick = () => { const u = users.find((x) => x.id == b.dataset.rp);
     openForm({ title: `Reset password — ${u.name}`, submit: 'Set password', fields: [{ k: 'password', label: 'New temporary password (8+ characters)', type: 'password', req: true, full: true, hint: 'Tell them this password; they can change it under Team.' }],
@@ -901,7 +932,7 @@ VIEWS.billing = async () => {
   page('Plan & Billing', '', `<div class="info">Current plan: <b>${esc(me.firm.plan_name)}</b>${me.firm.plan_expires ? ` · active until ${esc(me.firm.plan_expires)}` : ''} · ${me.usage.clients} client(s), ${me.usage.users} user(s), ${me.usage.tx} transaction(s) this month</div>
     ${pending ? `<div class="note">Your payment for <b>${esc(b.plans[pending.plan].name)}</b> (ref ${esc(pending.ref_no)}) is waiting for confirmation. Your plan activates once it is verified.</div>` : ''}
     <div class="plans" style="margin:0 0 20px">${Object.entries(b.plans).map(([k, p]) => `<div class="plan${k === 'pro' ? ' hot' : ''}"><h3>${p.name}</h3><div class="price">₱${p.price.toLocaleString()}${p.price ? '<small>/month</small>' : ''}</div><ul>${feat[k].map((x) => `<li>${x}</li>`).join('')}</ul>
-      ${k === me.firm.plan && k === 'free' ? '<button class="btn ghost" disabled>Current plan</button>' : p.price ? `<button class="btn" data-plan="${k}"${pending ? ' disabled' : ''}>${k === me.firm.plan ? 'Renew' : 'Upgrade to ' + p.name}</button>` : ''}</div>`).join('')}</div>
+      ${k === me.firm.plan && k === 'free' ? '<button class="btn ghost" disabled>Current plan</button>' : p.price ? `<button class="btn" data-plan="${k}"${pending ? ' disabled' : ''}>${k === me.firm.plan ? 'Renew' : (p.price < ((b.plans[me.firm.plan] || {}).price || 0) ? 'Switch to ' : 'Upgrade to ') + p.name}</button>` : ''}</div>`).join('')}</div>
     <h2>Payment history</h2>` + table([{ t: 'Date', f: (p) => esc(p.created_at.slice(0, 10)) }, { t: 'Plan', f: (p) => esc(b.plans[p.plan].name) }, { t: 'Months', n: 1, f: (p) => p.months }, { t: 'Amount', n: 1, f: (p) => peso(p.amount) }, { t: 'GCash ref', f: (p) => esc(p.ref_no) },
       { t: 'Status', f: (p) => `<span class="pill ${p.status === 'approved' ? '' : p.status === 'pending' ? 'amber' : 'red'}">${p.status}</span>${p.note ? ` <span class="muted">${esc(p.note)}</span>` : ''}` }], b.payments, { empty: 'No payments yet.' }));
   QA('[data-plan]').forEach((btn) => (btn.onclick = () => {
@@ -911,9 +942,11 @@ VIEWS.billing = async () => {
       { k: 'months', label: 'Billing term', type: 'select', full: true, options: Object.entries(b.terms).map(([m, c]) => [m, `${m} month${m > 1 ? 's' : ''} — ₱${(p.price * c).toLocaleString()}${m != c ? ' (2 months free)' : ''}`]) },
       { k: 'ref_no', label: 'GCash reference number', req: true, full: true, hint: 'Send the amount through GCash first, then enter the reference number from the receipt.' }],
       onSubmit: async (v) => { await api('POST', '/api/billing/pay', { plan: k, months: Number(v.months), ref_no: v.ref_no }); render(); toast('Payment submitted for confirmation'); } });
+    if (me.firm.plan !== 'free' && me.firm.plan !== k) Q('.grid', form).insertAdjacentHTML('beforebegin', `<div class="note">You are on <b>${esc(me.firm.plan_name)}</b> until ${esc(me.firm.plan_expires)}. The switch to ${esc(p.name)} happens when your payment is confirmed. The days you have not used are not lost: they are carried over at their value.${k === 'pro' ? ' The Pro limits (10 clients, 3 users) apply from then.' : ''}</div>`);
     // online payment through Ganap: the page charges the Pro monthly price and the plan activates by webhook
-    if (b.ganap && k === 'pro') Q('.grid', form).insertAdjacentHTML('beforebegin', `<div class="info"><b>Pay online: GCash, Maya or any QR Ph bank app.</b> ₱${b.ganap.amount.toLocaleString()} for 1 month.<br>
-      Use the email <b>${esc(me.user.email)}</b> on the payment page so Pro activates automatically, usually within a minute.
+    // automatic activation only where nothing else is paid for; a firm on another paid plan pays by GCash and the owner confirms
+    if (b.ganap && k === 'pro' && (me.firm.plan === 'free' || me.firm.plan === 'pro')) Q('.grid', form).insertAdjacentHTML('beforebegin', `<div class="info"><b>Pay online: GCash, Maya or any QR Ph bank app.</b> ₱${b.ganap.amount.toLocaleString()} for 1 month.<br>
+      Use the email <b>${esc(me.user.email)}</b> on the payment page so Pro activates automatically, usually within a minute. Paid with another email? The payment is not lost: it is matched to your account by hand.
       <div style="margin-top:10px"><a class="btn" href="${esc(b.ganap.url)}" target="_blank" rel="noopener">Pay ₱${b.ganap.amount.toLocaleString()} online</a></div></div>
       <p class="muted" style="margin:12px 0 6px">Or pay by GCash transfer and enter the reference number:</p>`);
     Q('.grid', form).insertAdjacentHTML('beforebegin', b.gcash.number ? `<div class="info">Send payment via GCash to <b>${esc(b.gcash.number)}</b> (${esc(b.gcash.name)}).${b.gcash.note ? '<br>' + esc(b.gcash.note) : ''}</div>` : `<div class="note">Payment details are not set up yet. Please contact support.</div>`);
@@ -927,25 +960,29 @@ VIEWS.team = async () => {
   bindTeamExtras(users);
   if (admin) Q('#add').onclick = () => openForm({ title: 'Add team member', fields: [{ k: 'name', label: 'Name', req: true }, { k: 'email', label: 'Email', type: 'email', req: true }, { k: 'password', label: 'Temporary password (8+ characters)', type: 'password', req: true }, { k: 'role', label: 'Role', type: 'select', options: [['staff', 'Staff'], ['admin', 'Admin']] }],
     onSubmit: async (v) => { await api('POST', '/api/users', v); await refreshMe(); render(); } });
-  QA('[data-del]').forEach((b) => (b.onclick = async () => { if (confirm('Remove this user?')) { await api('DELETE', '/api/users/' + b.dataset.del); await refreshMe(); render(); } }));
+  QA('[data-del]').forEach((b) => (b.onclick = async () => { if (confirm('Remove this user?')) { try { await api('DELETE', '/api/users/' + b.dataset.del); await refreshMe(); render(); } catch (err) { toast(err.message); } } }));
 };
 VIEWS.owner = async () => {
-  const o = await api('GET', '/api/owner'), pend = o.payments.filter((p) => p.status === 'pending');
+  const o = await api('GET', '/api/owner');
   const paying = o.firms.filter((f) => f.active_plan !== 'free').length;
-  page('Owner Console', '', `<div class="kpis"><div class="kpi"><div class="l">Firms</div><div class="v">${o.firms.length}</div></div><div class="kpi"><div class="l">Paying firms</div><div class="v">${paying}</div></div><div class="kpi"><div class="l">Pending payments</div><div class="v">${pend.length}</div></div>
-      <div class="kpi"><div class="l">Approved revenue</div><div class="v">₱${peso(o.payments.filter((p) => p.status === 'approved').reduce((s, p) => s + p.amount, 0))}</div></div></div>
+  // what the owner should know before approving: a reference that was used before, or a firm that is on another paid plan
+  const payNote = (p) => (p.repeat ? `<div><span class="pill red">reference used before</span></div>` : '') +
+    (p.status === 'pending' && p.firm_plan && p.firm_plan !== 'free' && p.firm_plan !== p.plan && p.firm_expires >= today() ? `<div class="muted">Firm is on ${esc(p.firm_plan)} until ${esc(p.firm_expires)}; its unused days are carried over at their value.</div>` : '');
+  const payRows = o.payments.concat(o.archived.map((a) => Object.assign({}, a, { firm: `${a.firm_name || 'A firm'} (account deleted)`, status: 'approved', created_at: a.created_at || a.deleted_at })));
+  page('Owner Console', '', `<div class="kpis"><div class="kpi"><div class="l">Firms</div><div class="v">${o.firms.length}</div></div><div class="kpi"><div class="l">Paying firms</div><div class="v">${paying}</div></div><div class="kpi"><div class="l">Pending payments</div><div class="v">${o.pending_count}</div></div>
+      <div class="kpi"><div class="l" title="Every approved payment, including those of firms that later deleted their account">Approved revenue</div><div class="v">₱${peso(o.revenue)}</div></div></div>
     <div class="card" style="margin-bottom:16px"><h3>GCash payment details shown to customers</h3><form id="gs" class="grid"><label>GCash number<input name="gcash_number" value="${esc(o.settings.gcash_number)}"></label><label>Account name<input name="gcash_name" value="${esc(o.settings.gcash_name)}"></label>
       <label class="full">Extra instructions<input name="pay_note" value="${esc(o.settings.pay_note)}"></label><div><button class="btn">Save</button></div></form></div>
     <div class="card" style="margin-bottom:16px"><h3>Ganap online payments <span class="pill ${o.ganap.secret_set ? '' : 'amber'}">${o.ganap.secret_set ? 'webhook secret set' : 'not connected'}</span></h3>
       <p class="muted" style="margin:6px 0 12px">When a customer pays on your Ganap page with the same email as their KwentaKo account, the plan activates automatically. In Ganap, set the callback (webhook) URL to <b>${esc(location.origin)}/api/ganap/webhook</b> and paste the secret key here. The URL must be public HTTPS; it does not work while KwentaKo runs on localhost.</p>
       <form id="gn" class="grid"><label>Payment page link<input name="ganap_url" value="${esc(o.settings.ganap_url)}"></label><label>Webhook secret key<input name="ganap_secret" type="password" autocomplete="off" placeholder="${o.ganap.secret_set ? 'saved — leave blank to keep' : 'paste from Ganap'}"></label><div><button class="btn">Save</button></div></form>
-      ${o.ganap.events.length ? `<h3 style="margin-top:16px">Paid on Ganap but not matched</h3>` + table([{ t: 'Date', f: (e) => esc(e.created_at.slice(0, 10)) }, { t: 'Ganap ref', f: (e) => esc(e.ref) }, { t: 'Payer', f: (e) => `${esc(e.name || '-')}<div class="muted">${esc(e.email || '')}</div>` }, { t: 'Amount', n: 1, f: (e) => peso(e.amount) }, { t: 'Why', f: (e) => esc(e.detail) },
+      ${o.ganap.events.length ? `<h3 style="margin-top:16px">Ganap notices waiting for your decision</h3><p class="muted" style="margin:4px 0 10px">Nothing was activated for these. Check each one in your Ganap account, then match it to a firm or dismiss it.</p>` + table([{ t: 'Date', f: (e) => esc(e.created_at.slice(0, 10)) }, { t: 'Ganap ref', f: (e) => esc(e.ref) }, { t: 'Payer', f: (e) => `${esc(e.name || '-')}<div class="muted">${esc(e.email || '')}</div>` }, { t: 'Amount', n: 1, f: (e) => peso(e.amount) }, { t: 'Why', f: (e) => (e.status === 'ignored' ? '<span class="pill amber">not marked paid</span> ' : '') + esc(e.detail) },
         { t: '', f: (e) => `<button class="btn small" data-gm="${esc(e.ref)}">Match</button> <button class="btn ghost small" data-gd="${esc(e.ref)}">Dismiss</button>` }], o.ganap.events) : ''}</div>
     <div class="card" style="margin-bottom:16px"><h3>Operator details shown on the Terms and Privacy pages</h3><p class="muted" style="margin:6px 0 12px">The Data Privacy Act expects customers to know who holds their data and how to reach you. Leave nothing blank before you go live.</p>
       <form id="lg" class="grid"><label>Business / registered name<input name="legal_name" value="${esc(o.settings.legal_name)}"></label><label>Contact email<input name="legal_email" type="email" value="${esc(o.settings.legal_email)}"></label>
       <label>Business address<input name="legal_address" value="${esc(o.settings.legal_address)}"></label><label>Data Protection Officer (name and email)<input name="legal_dpo" value="${esc(o.settings.legal_dpo)}"></label><div><button class="btn">Save</button></div></form></div>
-    <h2>Payments</h2>` + table([{ t: 'Date', f: (p) => esc(p.created_at.slice(0, 10)) }, { t: 'Firm', f: (p) => esc(p.firm) }, { t: 'Plan', f: (p) => esc(p.plan) }, { t: 'Months', n: 1, f: (p) => p.months }, { t: 'Amount', n: 1, f: (p) => peso(p.amount) }, { t: 'GCash ref', f: (p) => esc(p.ref_no) },
-      { t: 'Status', f: (p) => (p.status === 'pending' ? `<button class="btn small" data-ok="${p.id}">Approve</button> <button class="btn danger small" data-no="${p.id}">Reject</button>` : `<span class="pill ${p.status === 'approved' ? '' : 'red'}">${p.status}</span>`) }], o.payments, { empty: 'No payments yet.' }) +
+    <h2>Payments</h2><p class="muted" style="margin:0 0 8px">Waiting payments come first, oldest on top, then the newest 100 that were decided. Look the reference up in GCash before you approve.</p>` + table([{ t: 'Date', f: (p) => esc(String(p.created_at || '').slice(0, 10)) }, { t: 'Firm', f: (p) => esc(p.firm) }, { t: 'Plan', f: (p) => esc(p.plan) }, { t: 'Months', n: 1, f: (p) => p.months }, { t: 'Amount', n: 1, f: (p) => peso(p.amount) }, { t: 'Reference', f: (p) => esc(p.ref_no) + payNote(p) },
+      { t: 'Status', f: (p) => (p.status === 'pending' ? `<button class="btn small" data-ok="${p.id}">Approve</button> <button class="btn danger small" data-no="${p.id}">Reject</button>` : `<span class="pill ${p.status === 'approved' ? '' : 'red'}">${p.status}</span>`) }], payRows, { empty: 'No payments yet.' }) +
     `<h2 style="margin-top:18px">Firms</h2>` + table([{ t: 'Firm', f: (f) => `<b>${esc(f.name)}</b><div class="muted">${esc(f.email)}</div>` }, { t: 'Plan', f: (f) => `<span class="pill ${f.active_plan === 'free' ? 'gray' : ''}">${f.active_plan}</span>` }, { t: 'Expires', f: (f) => esc(f.plan_expires || '') }, { t: 'Users', n: 1, f: (f) => f.users }, { t: 'Clients', n: 1, f: (f) => f.clients }, { t: 'Joined', f: (f) => esc(f.created_at.slice(0, 10)) },
       { t: '', f: (f) => `<button class="btn ghost small" data-firm="${f.id}">Set plan</button> <button class="btn ghost small" data-fpw="${f.id}">Reset password</button>` }], o.firms));
   Q('#lg').onsubmit = async (e) => { e.preventDefault(); await api('PUT', '/api/owner/settings', Object.fromEntries(new FormData(e.target))); toast('Saved'); };
@@ -957,7 +994,7 @@ VIEWS.owner = async () => {
   QA('[data-gm]').forEach((b) => (b.onclick = () => openForm({ title: 'Match Ganap payment ' + b.dataset.gm, submit: 'Activate plan', values: { plan: 'pro', months: 1 }, fields: [
     { k: 'firm_id', label: 'Firm', type: 'select', full: true, options: o.firms.map((f) => [f.id, `${f.name} (${f.email})`]) }, { k: 'plan', label: 'Plan', type: 'select', options: [['pro', 'Pro'], ['firm', 'Firm']] }, { k: 'months', label: 'Months', type: 'number' }],
     onSubmit: async (v) => { await api('POST', '/api/owner/ganap/' + encodeURIComponent(b.dataset.gm), { firm_id: Number(v.firm_id), plan: v.plan, months: Number(v.months) }); await refreshMe(); render(); toast('Plan activated'); } })));
-  const decide = (id, action) => async () => { const note = action === 'reject' ? prompt('Reason (shown to the customer):') : ''; if (note === null) return; await api('POST', '/api/owner/payments/' + id, { action, note }); await refreshMe(); render(); };
+  const decide = (id, action) => async () => { const note = action === 'reject' ? prompt('Reason (shown to the customer):') : ''; if (note === null) return; try { await api('POST', '/api/owner/payments/' + id, { action, note }); await refreshMe(); render(); } catch (err) { alert(err.message); } };
   QA('[data-ok]').forEach((b) => (b.onclick = decide(b.dataset.ok, 'approve')));
   QA('[data-no]').forEach((b) => (b.onclick = decide(b.dataset.no, 'reject')));
   QA('[data-firm]').forEach((b) => (b.onclick = () => {

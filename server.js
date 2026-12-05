@@ -22,6 +22,9 @@ const PLANS = {
   firm: { name: 'Firm', price: 1299, clients: null, users: 15, tx: null, features: ['f2307', 'slsp', 'export', 'import', 'bankrec'] },
 };
 const TERMS = { 1: 1, 3: 3, 12: 10 }; // months bought -> months charged (annual = 2 months free)
+const OWNER_PW = 12, LOGIN_FAILS = 20, REG_ALL = 60; // shortest password of the platform owner; wrong passwords allowed per account in 15 minutes; new accounts per 15 minutes in all
+const pwOf = (v) => (typeof v === 'string' ? v : ''); // a password that is not text (an object, a number) is simply wrong
+const JOURNAL_CAP = 5000; // most journal entries one request returns
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS firms(id INTEGER PRIMARY KEY, name TEXT NOT NULL, plan TEXT NOT NULL DEFAULT 'free', plan_expires TEXT, created_at TEXT NOT NULL);
@@ -64,6 +67,8 @@ const str = (v, max = 300) => (v == null || typeof v === 'object' ? '' : String(
 const isDate = (s) => { if (typeof s !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false; const d = new Date(s + 'T00:00:00Z'); return !isNaN(d) && d.toISOString().slice(0, 10) === s && s >= '1990-01-01' && s <= '2100-12-31'; };
 const yearOf = (v) => { const n = Math.trunc(Number(v)); return n >= 2000 && n <= 2100 ? n : new Date().getFullYear(); };
 const needDate = (s) => { if (!isDate(s)) bad('Invalid date'); return s; };
+// An ATC goes into BIR DAT files as one comma-separated field, so it may only hold letters and digits.
+const atcOf = (v, max) => { const s = str(v, 30).toUpperCase().replace(/[\s-]+/g, ''); if (s && !/^[A-Z0-9]+$/.test(s)) bad(`ATC "${s}" may only contain letters and digits, for example WC158`); return s.slice(0, max); };
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
 function hashPass(pw, salt = crypto.randomBytes(16).toString('hex')) {
   return salt + ':' + crypto.scryptSync(pw, salt, 64).toString('hex');
@@ -79,6 +84,16 @@ const DUMMY_PASS = hashPass(crypto.randomBytes(24).toString('hex')); // nobody's
   if (!cols.includes('region')) db.exec("ALTER TABLE clients ADD COLUMN region TEXT NOT NULL DEFAULT 'ph'; ALTER TABLE clients ADD COLUMN country TEXT; ALTER TABLE clients ADD COLUMN currency TEXT NOT NULL DEFAULT 'PHP'; ALTER TABLE clients ADD COLUMN tax_name TEXT NOT NULL DEFAULT 'VAT'; ALTER TABLE clients ADD COLUMN tax_rate REAL NOT NULL DEFAULT 12;");
 }
 if (!all('PRAGMA table_info(sales)').some((c) => c.name === 'cwt_atc')) db.exec('ALTER TABLE sales ADD COLUMN cwt_atc TEXT');
+if (!all('PRAGMA table_info(journals)').some((c) => c.name === 'demo')) db.exec('ALTER TABLE journals ADD COLUMN demo INTEGER NOT NULL DEFAULT 0'); // 1 = posted by "Load sample client"
+// Ids of firms, users and clients are never handed out twice. SQLite alone gives the id of a deleted newest row to the
+// next row, and an old log line or payment reference would then point at a stranger's firm, user or client.
+db.exec('CREATE TABLE IF NOT EXISTS seq(name TEXT PRIMARY KEY, next INTEGER NOT NULL)');
+function nextId(table) {
+  const row = get('SELECT next FROM seq WHERE name=?', table), max = get(`SELECT COALESCE(MAX(id),0) m FROM ${table}`).m;
+  const id = Math.max(row ? row.next : 1, max + 1);
+  run('INSERT INTO seq(name,next) VALUES(?,?) ON CONFLICT(name) DO UPDATE SET next=excluded.next', table, id + 1);
+  return id;
+}
 const intl = (c) => c.region === 'intl';
 const rateOf = (c) => (intl(c) ? c.tax_rate : 12);
 const setting = (k, d = '') => (get('SELECT value FROM settings WHERE key=?', k) || {}).value ?? d;
@@ -90,13 +105,15 @@ function planOf(firm) {
   return Object.assign({ key }, PLANS[key]);
 }
 function usage(firmId) {
-  const month = today().slice(0, 7);
+  // created_at is stored in UTC, so the month is counted from the instant the Philippine month began, not by comparing text
+  const d = new Date(), monthStart = new Date(d.getFullYear(), d.getMonth(), 1).toISOString();
   return {
     clients: get('SELECT COUNT(*) n FROM clients WHERE firm_id=?', firmId).n,
     users: get('SELECT COUNT(*) n FROM users WHERE firm_id=?', firmId).n,
-    tx: get(`SELECT COUNT(*) n FROM journals j JOIN clients c ON c.id=j.client_id WHERE c.firm_id=? AND j.source IN ('manual','sale','purchase') AND substr(j.created_at,1,7)=?`, firmId, month).n,
+    tx: get(`SELECT COUNT(*) n FROM journals j JOIN clients c ON c.id=j.client_id WHERE c.firm_id=? AND j.source IN ('manual','sale','purchase') AND j.demo=0 AND j.created_at>=?`, firmId, monthStart).n,
   };
 }
+const holdsOwner = (firmId) => !!get('SELECT 1 FROM users WHERE firm_id=? AND is_owner=1', firmId); // the firm the platform owner signs in to
 function upgradeErr(msg) { throw new HttpError(402, msg, { upgrade: true }); }
 function guardWrite(firm, isTx) {
   const plan = planOf(firm), u = usage(firm.id);
@@ -195,11 +212,11 @@ function createSale(client, b, uid) {
   const recv = s.gross - cwt;
   const contact = contactFor(cid, 'customer', b.contact_name, b.contact_tin);
   const id = Number(run('INSERT INTO sales(client_id,date,invoice_no,contact_id,description,vat_class,net,vat,gross,cwt,paid,account_id,terms,cwt_atc) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-    cid, date, str(b.invoice_no, 40), contact, str(b.description), vatClass, s.net, s.vat, s.gross, cwt, cash ? recv : 0, income, cash ? 'cash' : 'credit', cwt ? str(b.cwt_atc, 6).toUpperCase() : '').lastInsertRowid);
+    cid, date, str(b.invoice_no, 40), contact, str(b.description), vatClass, s.net, s.vat, s.gross, cwt, cash ? recv : 0, income, cash ? 'cash' : 'credit', cwt ? atcOf(b.cwt_atc, 6) : '').lastInsertRowid);
   const jid = postJournal(cid, {
     date, ref: str(b.invoice_no, 40), memo: str(b.description) || 'Sale', book: cash ? 'CRB' : 'SJ', source: 'sale', source_id: id, uid,
     lines: [
-      { account_id: cash ? ownAcct(cid, b.cash_account_id || sysAcct(cid, 'cash')).id : sysAcct(cid, 'ar'), debit: recv },
+      { account_id: cash ? cashAcct(cid, b.cash_account_id || sysAcct(cid, 'cash')).id : sysAcct(cid, 'ar'), debit: recv },
       { account_id: sysAcct(cid, 'cwt'), debit: cwt },
       { account_id: income, credit: s.net },
       { account_id: sysAcct(cid, 'output_vat'), credit: s.vat },
@@ -223,14 +240,14 @@ function createPurchase(client, b, uid) {
   const contact = contactFor(cid, 'supplier', b.contact_name, b.contact_tin);
   const id = Number(run('INSERT INTO purchases(client_id,date,ref_no,contact_id,description,vat_class,category,net,vat,input_vat,gross,atc,ewt_rate,ewt,paid,account_id,terms) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
     cid, date, str(b.ref_no, 40), contact, str(b.description), vatClass, ['goods', 'services', 'capital'].includes(b.category) ? b.category : 'goods',
-    s.net, s.vat, inputVat, s.gross, str(b.atc, 10), rate, ewt, cash ? payable : 0, acct, cash ? 'cash' : 'credit').lastInsertRowid);
+    s.net, s.vat, inputVat, s.gross, atcOf(b.atc, 10), rate, ewt, cash ? payable : 0, acct, cash ? 'cash' : 'credit').lastInsertRowid);
   const jid = postJournal(cid, {
     date, ref: str(b.ref_no, 40), memo: str(b.description) || 'Purchase', book: cash ? 'CDB' : 'PJ', source: 'purchase', source_id: id, uid,
     lines: [
       { account_id: acct, debit: s.gross - inputVat },
       { account_id: sysAcct(cid, 'input_vat'), debit: inputVat },
       { account_id: sysAcct(cid, 'ewt'), credit: ewt },
-      { account_id: cash ? ownAcct(cid, b.cash_account_id || sysAcct(cid, 'cash')).id : sysAcct(cid, 'ap'), credit: payable },
+      { account_id: cash ? cashAcct(cid, b.cash_account_id || sysAcct(cid, 'cash')).id : sysAcct(cid, 'ap'), credit: payable },
     ],
   });
   run('UPDATE purchases SET journal_id=? WHERE id=?', jid, id);
@@ -244,13 +261,13 @@ function createPayment(client, b, uid) {
   const amount = toC(b.amount);
   if (amount <= 0 || amount > balance) bad(`Amount must be between 0.01 and the open balance of ${P(balance).toFixed(2)}`);
   const date = needDate(b.date);
-  const cashAcct = ownAcct(cid, b.cash_account_id || sysAcct(cid, 'cash')).id;
+  const cashId = cashAcct(cid, b.cash_account_id || sysAcct(cid, 'cash')).id; // money moves through a cash or bank account, never an arbitrary one
   const id = Number(run('INSERT INTO payments(client_id,kind,doc_id,date,amount,ref) VALUES(?,?,?,?,?,?)', cid, kind, doc.id, date, amount, str(b.ref, 40)).lastInsertRowid);
   const jid = postJournal(cid, kind === 'sale'
     ? { date, ref: str(b.ref, 40), memo: 'Collection - ' + (doc.invoice_no || 'invoice'), book: 'CRB', source: 'payment', source_id: id, uid,
-        lines: [{ account_id: cashAcct, debit: amount }, { account_id: sysAcct(cid, 'ar'), credit: amount }] }
+        lines: [{ account_id: cashId, debit: amount }, { account_id: sysAcct(cid, 'ar'), credit: amount }] }
     : { date, ref: str(b.ref, 40), memo: 'Payment - ' + (doc.ref_no || 'bill'), book: 'CDB', source: 'payment', source_id: id, uid,
-        lines: [{ account_id: sysAcct(cid, 'ap'), debit: amount }, { account_id: cashAcct, credit: amount }] });
+        lines: [{ account_id: sysAcct(cid, 'ap'), debit: amount }, { account_id: cashId, credit: amount }] });
   run('UPDATE payments SET journal_id=? WHERE id=?', jid, id);
   run(`UPDATE ${kind === 'sale' ? 'sales' : 'purchases'} SET paid=paid+? WHERE id=?`, amount, doc.id);
   return id;
@@ -334,9 +351,11 @@ function workday(d) {
   if (k === 6) x.setUTCDate(x.getUTCDate() + 2); else if (k === 0) x.setUTCDate(x.getUTCDate() + 1);
   return x.toISOString().slice(0, 10);
 }
-function genFilings(c, year) {
-  if (intl(c)) return;
-  const add = (form, period, due, descr) => run('INSERT OR IGNORE INTO filings(client_id,form,period,descr,due_date) VALUES(?,?,?,?,?)', c.id, form, period, descr, workday(due));
+// every return a client's tax profile calls for in one year: [form, period, due date, description]
+function filingList(c, year) {
+  const out = [];
+  if (intl(c)) return out;
+  const add = (form, period, due, descr) => out.push([form, period, workday(due), descr]);
   const ny = year + 1;
   const M = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   const qDue25 = [`${year}-04-25`, `${year}-07-25`, `${year}-10-25`, `${ny}-01-25`];
@@ -361,6 +380,30 @@ function genFilings(c, year) {
   }
   add('Permit', `${year} Annual`, `${year}-01-20`, "Business / Mayor's Permit renewal");
   add('AFS', `${year} Annual`, `${ny}-04-15`, 'Financial Statements for attachment to the annual ITR');
+  return out;
+}
+function genFilings(c, year) {
+  for (const [form, period, due, descr] of filingList(c, year)) run('INSERT OR IGNORE INTO filings(client_id,form,period,descr,due_date) VALUES(?,?,?,?,?)', c.id, form, period, descr, due);
+}
+// After a profile change, in the current year and any later year that already has deadlines: pending ones the new profile no
+// longer calls for are removed, unless someone typed notes, an amount or a reference on them; the rest stay; new ones are added.
+// Past years are left exactly as they are: a change made now (VAT registration, new staff) does not apply to them, and their
+// returns that are still due in January must not disappear.
+function regenFilings(c) {
+  const cur = new Date().getFullYear();
+  const years = new Set(all('SELECT DISTINCT substr(period,1,4) y FROM filings WHERE client_id=?', c.id).map((r) => Number(r.y)).filter((y) => y > cur && y <= 2100));
+  years.add(cur);
+  for (const y of years) {
+    const need = new Set(filingList(c, y).map((f) => f[0] + '|' + f[1]));
+    for (const f of all("SELECT id, form, period FROM filings WHERE client_id=? AND status='pending' AND period LIKE ? AND COALESCE(notes,'')='' AND amount IS NULL AND COALESCE(ref_no,'')=''", c.id, y + ' %'))
+      if (!need.has(f.form + '|' + f.period)) run('DELETE FROM filings WHERE id=?', f.id);
+    genFilings(c, y);
+  }
+}
+// Opening a year's list makes its deadlines. A past year that already has some is left as it is, so a profile change made
+// since then (for example VAT registration this year) is not written back into it.
+function seeYear(c, y) {
+  if (y >= new Date().getFullYear() || !get('SELECT 1 FROM filings WHERE client_id=? AND period LIKE ? LIMIT 1', c.id, y + ' %')) genFilings(c, y);
 }
 function ensureFilings(firmId) {
   const y = new Date().getFullYear();
@@ -370,8 +413,9 @@ function ensureFilings(firmId) {
 /* ---------- demo data ---------- */
 function seedDemo(firmId, uid) {
   const y = new Date().getFullYear(), m = new Date().getMonth() + 1;
-  const cid = Number(run(`INSERT INTO clients(firm_id,name,trade_name,tin,rdo,address,entity_type,tax_type,deduction,has_employees,withholds_ewt,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
-    firmId, 'Dela Cruz Trading (Sample)', 'DC Trading', '123-456-789-00000', '044', 'Quezon City', 'individual', 'vat', 'itemized', 1, 1, now()).lastInsertRowid);
+  const cid = nextId('clients');
+  run(`INSERT INTO clients(id,firm_id,name,trade_name,tin,rdo,address,entity_type,tax_type,deduction,has_employees,withholds_ewt,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    cid, firmId, 'Dela Cruz Trading (Sample)', 'DC Trading', '123-456-789-00000', '044', 'Quezon City', 'individual', 'vat', 'itemized', 1, 1, now());
   seedAccounts(cid);
   const c = get('SELECT * FROM clients WHERE id=?', cid);
   const A = (code) => get('SELECT id FROM accounts WHERE client_id=? AND code=?', cid, code).id;
@@ -387,6 +431,7 @@ function seedDemo(firmId, uid) {
   for (const [mm, dd, ref, sup, amt, code, cat, atc, rate, desc] of Pu) if (mm <= m)
     createPurchase(c, { date: d(mm, dd), ref_no: ref, contact_name: sup, contact_tin: '300-200-100-00000', description: desc, amount: amt, vat_class: sup.includes('CPA') ? 'nonvat' : 'vatable', category: cat, atc, ewt_rate: rate, account_id: A(code), terms: code === '5000' ? 'credit' : 'cash', cash_account_id: A('1010') }, uid);
   genFilings(c, y);
+  run('UPDATE journals SET demo=1 WHERE client_id=?', cid); // sample entries do not use up the Free plan's monthly transactions
   return cid;
 }
 
@@ -399,6 +444,7 @@ function route(method, pattern, handler, opts = {}) {
 }
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json', '.mp4': 'video/mp4', '.jpg': 'image/jpeg' };
 const PUBLIC = path.join(__dirname, 'public');
+const { pipeline } = require('node:stream');
 function serveStatic(req, res, pathname) {
   let rel;
   try { rel = decodeURIComponent(pathname); } catch { res.writeHead(400, { 'Content-Type': 'text/plain' }); return res.end('Bad request'); }
@@ -414,11 +460,11 @@ function serveStatic(req, res, pathname) {
       const start = m[1] ? Number(m[1]) : Math.max(0, st.size - Number(m[2])), end = m[1] && m[2] ? Math.min(Number(m[2]), st.size - 1) : st.size - 1;
       if (start > end || start >= st.size) { res.writeHead(416, { 'Content-Range': 'bytes */' + st.size }); return res.end(); }
       res.writeHead(206, { ...head, 'Content-Range': 'bytes ' + start + '-' + end + '/' + st.size, 'Content-Length': end - start + 1 });
-      return fs.createReadStream(file, { start, end }).pipe(res);
+      return pipeline(fs.createReadStream(file, { start, end }), res, () => {}); // a visitor who hangs up closes the file too
     }
     res.writeHead(200, { ...head, 'Content-Length': st.size });
     if (req.method === 'HEAD') return res.end();
-    fs.createReadStream(file).pipe(res);
+    pipeline(fs.createReadStream(file), res, () => {});
   });
 }
 function readBody(req) {
@@ -430,19 +476,24 @@ function readBody(req) {
       req.rawBody = Buffer.concat(chunks); // kept for webhook signature checks
       try { const v = JSON.parse(req.rawBody.toString('utf8')); resolve(v && typeof v === 'object' ? v : {}); } catch { reject(new HttpError(400, 'Invalid JSON')); }
     });
-    req.on('error', reject);
+    req.on('error', () => reject(new HttpError(400, 'The request was cut off'))); // the visitor hung up: not a server fault
   });
 }
 function cookie(req, name) {
   const m = (req.headers.cookie || '').match(new RegExp('(?:^|; )' + name + '=([^;]+)'));
   return m ? m[1] : null;
 }
-const attempts = new Map();
-function throttle(key, max = 10) {
-  const t = Date.now(), a = (attempts.get(key) || []).filter((x) => t - x < 15 * 60000);
-  if (a.length >= max) throw new HttpError(429, 'Too many attempts. Try again in a few minutes.');
+const attempts = new Map(), knownIps = new Map(); // knownIps: user id -> addresses that account has signed in from
+const recent = (key) => (attempts.get(key) || []).filter((x) => Date.now() - x < 15 * 60000);
+function hit(key) {
+  const t = Date.now(), a = recent(key);
   a.push(t); attempts.set(key, a);
   if (attempts.size > 20000) for (const [k, v] of attempts) if (!v.some((x) => t - x < 15 * 60000)) attempts.delete(k); // forget old keys
+  return a.length;
+}
+function throttle(key, max = 10) {
+  if (recent(key).length >= max) throw new HttpError(429, 'Too many attempts. Try again in a few minutes.');
+  hit(key);
 }
 
 /* Two ways in.
@@ -453,10 +504,25 @@ function throttle(key, max = 10) {
    touch the machine KwentaKo runs on (the eBIRForms connector). */
 let publicServer = null;
 const isPublic = (req) => !!process.env.KWENTAKO_SECURE || (!!publicServer && req.socket.server === publicServer);
+function addCookie(res, c) { const h = res.getHeader('Set-Cookie'); res.setHeader('Set-Cookie', (Array.isArray(h) ? h : h ? [h] : []).concat(c)); }
 function startSession(req, res, userId) {
   const token = crypto.randomBytes(32).toString('hex');
   run('INSERT INTO sessions(token,user_id,expires) VALUES(?,?,?)', sha(token), userId, new Date(Date.now() + 30 * 864e5).toISOString());
-  res.setHeader('Set-Cookie', `kk_sid=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${30 * 86400}${isPublic(req) ? '; Secure' : ''}`);
+  // at most 10 sign-ins per user stay alive (the oldest go), so endless sign-ins cannot fill the disk
+  run('DELETE FROM sessions WHERE user_id=? AND token NOT IN (SELECT token FROM sessions WHERE user_id=? ORDER BY expires DESC LIMIT 10)', userId, userId);
+  addCookie(res, `kk_sid=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${30 * 86400}${isPublic(req) ? '; Secure' : ''}`);
+}
+// A browser that has signed in to an account before carries a device cookie (kk_dev). Wrong passwords typed by strangers pause
+// sign-in only for browsers without one, so nobody can lock the real user out of their own phone or computer. Kept in the
+// database, so a restart or a new deploy does not forget them. One cookie per browser; it may vouch for several accounts.
+db.exec('CREATE TABLE IF NOT EXISTS devices(token TEXT NOT NULL, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, created_at TEXT NOT NULL, PRIMARY KEY(token, user_id))');
+function knownDevice(req, userId) { const t = cookie(req, 'kk_dev'); return !!t && /^[0-9a-f]{48}$/.test(t) && !!get('SELECT 1 FROM devices WHERE token=? AND user_id=?', sha(t), userId); }
+function rememberDevice(req, res, userId) {
+  if (knownDevice(req, userId)) return;
+  const old = cookie(req, 'kk_dev'), token = old && /^[0-9a-f]{48}$/.test(old) ? old : crypto.randomBytes(24).toString('hex');
+  run('INSERT OR IGNORE INTO devices(token,user_id,created_at) VALUES(?,?,?)', sha(token), userId, now());
+  run('DELETE FROM devices WHERE user_id=? AND token NOT IN (SELECT token FROM devices WHERE user_id=? ORDER BY created_at DESC LIMIT 20)', userId, userId);
+  addCookie(res, `kk_dev=${token}; HttpOnly; SameSite=Lax; Path=/api/; Max-Age=${400 * 86400}${isPublic(req) ? '; Secure' : ''}`);
 }
 
 // The visitor's address. On the public side every socket comes from the proxy or tunnel,
@@ -464,6 +530,14 @@ function startSession(req, res, userId) {
 function clientIp(req) {
   const named = isPublic(req) && IP_HEADER ? String(req.headers[IP_HEADER] || '').trim() : '', xf = isPublic(req) ? String(req.headers['x-forwarded-for'] || '').split(',').map((s) => s.trim()).filter(Boolean) : [];
   return /^[0-9a-fA-F:.]{3,45}$/.test(named) ? named : xf.length ? xf[xf.length - 1] : req.socket.remoteAddress; // e.g. cf-connecting-ip where the host sits behind Cloudflare
+}
+// For attempt limits: one IPv6 home or server usually owns a whole /64, so its addresses count as one visitor.
+function ipKey(ip) {
+  const s = String(ip || '').toLowerCase().replace(/^::ffff:(?=\d+\.)/, '');
+  if (!s.includes(':')) return s;
+  const [a, b = ''] = s.split('::'), head = a ? a.split(':') : [], tail = b ? b.split(':') : [];
+  const full = s.includes('::') ? head.concat(Array(Math.max(0, 8 - head.length - tail.length)).fill('0'), tail) : head;
+  return full.slice(0, 4).map((x) => x.replace(/^0+(?=.)/, '')).join(':') + '::/64';
 }
 const handle = async (req, res) => {
   let url;
@@ -481,9 +555,13 @@ const handle = async (req, res) => {
     if (!r) throw new HttpError(404, 'Not found');
     const m = url.pathname.match(r.re), params = {};
     try { r.keys.forEach((k, i) => (params[k] = decodeURIComponent(m[i + 1]))); } catch { throw new HttpError(400, 'Bad request'); }
-    const ctx = { req, res, params, query: Object.fromEntries(url.searchParams), body: {} };
+    const ctx = { req, res, params, query: Object.fromEntries(url.searchParams), body: {}, flags: {} };
     if (req.method !== 'GET') {
-      if (!(req.headers['content-type'] || '').includes('application/json')) throw new HttpError(415, 'JSON required');
+      // Exactly JSON: a page on another origin cannot send that without a preflight, and no preflight is ever granted here.
+      if (String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase() !== 'application/json') throw new HttpError(415, 'JSON required');
+      // Browsers say where a request came from. Another site, or another port of this hostname, may not act for a signed-in user.
+      const site = String(req.headers['sec-fetch-site'] || '').toLowerCase();
+      if (site && site !== 'same-origin' && site !== 'none') throw new HttpError(403, 'This request came from another site and was refused');
       ctx.body = await readBody(req);
     }
     if (!r.opts.public) {
@@ -493,6 +571,8 @@ const handle = async (req, res) => {
       ctx.user = u;
       ctx.firm = get('SELECT * FROM firms WHERE id=?', u.firm_id);
       if (r.opts.owner && !u.is_owner) throw new HttpError(403, 'Platform owner only');
+      // On this computer's public tunnel the Owner Console stays shut: it is reached on the computer itself or the private network.
+      if (r.opts.owner && req.socket.server === publicServer) throw new HttpError(403, 'The Owner Console is closed on the public tunnel. Open it on the computer that runs KwentaKo (http://localhost:4620) or through your private network.');
       if (r.opts.admin && u.role !== 'admin') throw new HttpError(403, 'Firm admin only');
       if (params.cid) {
         ctx.client = get('SELECT * FROM clients WHERE id=? AND firm_id=?', Number(params.cid), u.firm_id);
@@ -501,7 +581,7 @@ const handle = async (req, res) => {
       }
     }
     const out = await r.handler(ctx);
-    if (req.method !== 'GET' && ctx.user && !ctx.body.dry) auditRequest(ctx.user, params.cid, req.method, url.pathname);
+    if (req.method !== 'GET' && ctx.user && !ctx.flags.noAudit) auditRequest(ctx.user, params.cid, req.method, url.pathname); // a handler sets noAudit only when it saved nothing or wrote its own log line
     send(200, out === undefined ? { ok: true } : out);
   } catch (e) {
     if (e instanceof HttpError) return send(e.status, Object.assign({ error: e.message }, e.extra));
@@ -511,33 +591,51 @@ const handle = async (req, res) => {
 };
 const server = http.createServer(handle);
 publicServer = http.createServer(handle);
+for (const s of [server, publicServer]) s.timeout = 120000; // a connection with nothing moving for 2 minutes is closed, so stalled visitors cannot pile up
 
 /* ---------- auth ---------- */
 route('POST', '/api/register', ({ body, res, req }) => {
-  throttle('reg:' + clientIp(req));
-  const email = str(body.email, 120).toLowerCase(), name = str(body.name, 80), firmName = str(body.firm, 120), pw = String(body.password || '');
+  throttle('reg:' + ipKey(clientIp(req)));
+  if (recent('reg-all').length >= REG_ALL) throw new HttpError(429, 'Many accounts are being created right now. Please try again in a few minutes.'); // no flood of sign-ups can fill the disk
+  const email = str(body.email, 120).toLowerCase(), name = str(body.name, 80), firmName = str(body.firm, 120), pw = typeof body.password === 'string' ? body.password : '';
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) bad('Enter a valid email address');
   if (!name || !firmName) bad('Name and firm name are required');
   if (pw.length < 8) bad('Password must be at least 8 characters');
   if (!body.agree) bad('Please agree to the Terms of Service and the Privacy Policy');
   if (get('SELECT 1 FROM users WHERE email=?', email)) bad('That email is already registered');
+  const first = OWNER_EMAIL ? email === OWNER_EMAIL && !get('SELECT 1 FROM users WHERE is_owner=1') : !get('SELECT 1 FROM users LIMIT 1'); // platform owner: the pinned email if one is set, else the first account ever
+  if (first && pw.length < OWNER_PW) bad(`This account will run the whole platform (the Owner Console), so its password must be at least ${OWNER_PW} characters`);
   const uid = tx(() => {
-    const first = OWNER_EMAIL ? email === OWNER_EMAIL && !get('SELECT 1 FROM users WHERE is_owner=1') : !get('SELECT 1 FROM users LIMIT 1'); // platform owner: the pinned email if one is set, else the first account ever
-    const fid = run('INSERT INTO firms(name,created_at) VALUES(?,?)', firmName, now()).lastInsertRowid;
-    return Number(run('INSERT INTO users(firm_id,email,name,pass,role,is_owner,created_at,agreed_at) VALUES(?,?,?,?,?,?,?,?)', fid, email, name, hashPass(pw), 'admin', first ? 1 : 0, now(), now()).lastInsertRowid);
+    const fid = nextId('firms'), id = nextId('users');
+    run('INSERT INTO firms(id,name,created_at) VALUES(?,?,?)', fid, firmName, now());
+    run('INSERT INTO users(id,firm_id,email,name,pass,role,is_owner,created_at,agreed_at) VALUES(?,?,?,?,?,?,?,?,?)', id, fid, email, name, hashPass(pw), 'admin', first ? 1 : 0, now(), now());
+    return id;
   });
+  hit('reg-all');
+  knownIps.set(uid, [clientIp(req)]);
   startSession(req, res, uid);
+  rememberDevice(req, res, uid);
 }, { public: true });
 route('POST', '/api/login', ({ body, res, req }) => {
-  const email = str(body.email, 120).toLowerCase();
-  throttle('login-ip:' + clientIp(req), 60);                 // one address cannot try many accounts
-  throttle('login:' + clientIp(req) + ':' + email);
+  const email = str(body.email, 120).toLowerCase(), ip = clientIp(req), ik = ipKey(ip);
+  throttle('login-ip:' + ik, 60);                 // one address cannot try many accounts
+  throttle('login:' + ik + ':' + email);
   const u = get('SELECT * FROM users WHERE email=?', email);
+  // Wrong passwords are also counted per account across all addresses, so changing address gains a guesser nothing.
+  // A browser that has signed in to this account before (device cookie), or an address it signed in from since start-up,
+  // is exempt: someone else's guessing must not lock the real user out.
+  const failKey = 'login-fail:' + email, known = !!u && (knownDevice(req, u.id) || (knownIps.get(u.id) || []).includes(ip));
+  if (!known && recent(failKey).length >= LOGIN_FAILS) throw new HttpError(429, 'Too many wrong passwords for this account. Try again in 15 minutes, or sign in from a browser you have used for KwentaKo before.');
   // An unknown email is checked against a dummy hash so the reply takes just as long as for a real account.
-  const okPass = checkPass(String(body.password || ''), u ? u.pass : DUMMY_PASS);
-  if (!u || !okPass) throw new HttpError(401, 'Wrong email or password');
+  const okPass = checkPass(typeof body.password === 'string' ? body.password : '', u ? u.pass : DUMMY_PASS);
+  if (!u || !okPass) {
+    if (hit(failKey) === LOGIN_FAILS && u) audit(u, null, `Sign-in paused for 15 minutes after ${LOGIN_FAILS} wrong passwords`);
+    throw new HttpError(401, 'Wrong email or password');
+  }
+  knownIps.set(u.id, [ip].concat((knownIps.get(u.id) || []).filter((x) => x !== ip)).slice(0, 5));
   startSession(req, res, u.id);
-  audit(u, null, 'Signed in');
+  rememberDevice(req, res, u.id);
+  audit(u, null, isPublic(req) ? 'Signed in from ' + ip : 'Signed in');
 }, { public: true });
 route('POST', '/api/logout', ({ req, res }) => {
   const tok = cookie(req, 'kk_sid');
@@ -547,7 +645,7 @@ route('POST', '/api/logout', ({ req, res }) => {
 route('GET', '/api/me', ({ user, firm, req }) => {
   const plan = planOf(firm);
   return { user: { id: user.id, name: user.name, email: user.email, role: user.role, is_owner: !!user.is_owner },
-    firm: { id: firm.id, name: firm.name, plan: plan.key, plan_name: plan.name, plan_expires: plan.key === 'free' ? null : firm.plan_expires },
+    firm: { id: firm.id, name: firm.name, plan: plan.key, plan_name: plan.name, plan_expires: plan.key === 'free' ? null : firm.plan_expires, owner_firm: holdsOwner(firm.id) },
     limits: { clients: plan.clients, users: plan.users, tx: plan.tx }, features: plan.features, usage: usage(firm.id), seen_from: clientIp(req) };
 });
 
@@ -556,11 +654,12 @@ route('GET', '/api/users', ({ firm }) => all('SELECT id,name,email,role,created_
 route('POST', '/api/users', ({ firm, body }) => {
   const plan = planOf(firm);
   if (usage(firm.id).users >= plan.users) upgradeErr(`The ${plan.name} plan allows ${plan.users} user(s). Upgrade to add more team members.`);
-  const email = str(body.email, 120).toLowerCase(), name = str(body.name, 80), pw = String(body.password || '');
+  throttle('adduser:' + firm.id, 20); // the "already registered" answer must not become a way to test long lists of emails
+  const email = str(body.email, 120).toLowerCase(), name = str(body.name, 80), pw = pwOf(body.password);
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || !name) bad('Name and a valid email are required');
   if (pw.length < 8) bad('Password must be at least 8 characters');
   if (get('SELECT 1 FROM users WHERE email=?', email)) bad('That email is already registered');
-  run('INSERT INTO users(firm_id,email,name,pass,role,created_at) VALUES(?,?,?,?,?,?)', firm.id, email, name, hashPass(pw), body.role === 'admin' ? 'admin' : 'staff', now());
+  run('INSERT INTO users(id,firm_id,email,name,pass,role,created_at) VALUES(?,?,?,?,?,?,?)', nextId('users'), firm.id, email, name, hashPass(pw), body.role === 'admin' ? 'admin' : 'staff', now());
 }, { admin: true });
 route('DELETE', '/api/users/:id', ({ firm, user, params }) => {
   if (Number(params.id) === user.id) bad('You cannot remove yourself');
@@ -568,13 +667,15 @@ route('DELETE', '/api/users/:id', ({ firm, user, params }) => {
 }, { admin: true });
 
 /* ---------- clients ---------- */
-function regionFields(b) {
+function regionFields(b, prevName) {
   if (b.region !== 'intl') return ['ph', 'Philippines', 'PHP', 'VAT', 12];
   const rate = Math.min(100, Math.max(0, Number(b.tax_rate) || 0));
-  const cur = str(b.currency, 3).toUpperCase();
-  return ['intl', str(b.country, 60), /^[A-Z]{3}$/.test(cur) ? cur : 'USD', str(b.tax_name, 20) || 'VAT', rate];
+  const cur = str(b.currency, 3).toUpperCase(), tn = str(b.tax_name, 20);
+  // It is shown in page headings. A name saved by an older version may stay as it is, so editing the client still works.
+  if (tn && tn !== prevName && !/^[\p{L}\p{N} .,%/()&'+-]+$/u.test(tn)) bad("The sales tax name may only use letters, numbers, spaces and . , % / ( ) & ' + -");
+  return ['intl', str(b.country, 60), /^[A-Z]{3}$/.test(cur) ? cur : 'USD', tn || 'VAT', rate];
 }
-function clientFields(b) {
+function clientFields(b, prevName) {
   const name = str(b.name, 150);
   if (!name) bad('Client name is required');
   const entity = ['individual', 'corporation', 'partnership'].includes(b.entity_type) ? b.entity_type : 'individual';
@@ -582,15 +683,16 @@ function clientFields(b) {
   if (b.region === 'intl') taxType = Number(b.tax_rate) > 0 ? 'vat' : 'nonvat';
   if (taxType === '8pct' && entity !== 'individual') taxType = 'nonvat';
   return [name, str(b.trade_name, 150), str(b.tin, 30), str(b.rdo, 10), str(b.address), entity, taxType, b.deduction === 'osd' ? 'osd' : 'itemized',
-    b.has_employees ? 1 : 0, b.withholds_ewt ? 1 : 0, b.apply_mcit ? 1 : 0, str(b.contact, 150), str(b.notes, 1000), ...regionFields(b)];
+    b.has_employees ? 1 : 0, b.withholds_ewt ? 1 : 0, b.apply_mcit ? 1 : 0, str(b.contact, 150), str(b.notes, 1000), ...regionFields(b, prevName)];
 }
 route('GET', '/api/clients', ({ firm }) => all('SELECT * FROM clients WHERE firm_id=? ORDER BY name', firm.id));
 route('POST', '/api/clients', ({ firm, body }) => {
   const plan = planOf(firm);
   if (plan.clients != null && usage(firm.id).clients >= plan.clients) upgradeErr(`The ${plan.name} plan allows ${plan.clients} client(s). Upgrade to add more.`);
   return tx(() => {
-    const id = Number(run('INSERT INTO clients(firm_id,name,trade_name,tin,rdo,address,entity_type,tax_type,deduction,has_employees,withholds_ewt,apply_mcit,contact,notes,region,country,currency,tax_name,tax_rate,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-      firm.id, ...clientFields(body), now()).lastInsertRowid);
+    const fields = clientFields(body), id = nextId('clients');
+    run('INSERT INTO clients(id,firm_id,name,trade_name,tin,rdo,address,entity_type,tax_type,deduction,has_employees,withholds_ewt,apply_mcit,contact,notes,region,country,currency,tax_name,tax_rate,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+      id, firm.id, ...fields, now());
     const c = get('SELECT * FROM clients WHERE id=?', id);
     seedAccounts(id, c);
     genFilings(c, new Date().getFullYear());
@@ -604,11 +706,15 @@ route('POST', '/api/demo', ({ firm, user }) => {
 });
 route('PUT', '/api/c/:cid', ({ client, body }) => tx(() => {
   body.region = client.region; // a client's region is fixed once its books exist
-  run('UPDATE clients SET name=?,trade_name=?,tin=?,rdo=?,address=?,entity_type=?,tax_type=?,deduction=?,has_employees=?,withholds_ewt=?,apply_mcit=?,contact=?,notes=?,region=?,country=?,currency=?,tax_name=?,tax_rate=? WHERE id=?', ...clientFields(body), client.id);
-  run("DELETE FROM filings WHERE client_id=? AND status='pending'", client.id);
-  genFilings(get('SELECT * FROM clients WHERE id=?', client.id), new Date().getFullYear());
+  run('UPDATE clients SET name=?,trade_name=?,tin=?,rdo=?,address=?,entity_type=?,tax_type=?,deduction=?,has_employees=?,withholds_ewt=?,apply_mcit=?,contact=?,notes=?,region=?,country=?,currency=?,tax_name=?,tax_rate=? WHERE id=?', ...clientFields(body, client.tax_name), client.id);
+  regenFilings(get('SELECT * FROM clients WHERE id=?', client.id));
 }));
-route('DELETE', '/api/clients/:id', ({ firm, params }) => { run('DELETE FROM clients WHERE id=? AND firm_id=?', Number(params.id), firm.id); }, { admin: true });
+route('DELETE', '/api/clients/:id', ({ firm, user, params, flags }) => {
+  const c = get('SELECT id, name FROM clients WHERE id=? AND firm_id=?', Number(params.id), firm.id);
+  if (!c) throw new HttpError(404, 'Client not found');
+  run('DELETE FROM clients WHERE id=?', c.id);
+  audit(user, c.id, 'Deleted the client and all of its books', c.name); flags.noAudit = true; // logged here, with the name, because the client is gone afterwards
+}, { admin: true });
 
 /* ---------- accounts & contacts ---------- */
 route('GET', '/api/c/:cid/accounts', ({ client }) => all('SELECT * FROM accounts WHERE client_id=? ORDER BY code', client.id));
@@ -668,14 +774,16 @@ route('POST', '/api/c/:cid/payments', ({ client, body, user }) => tx(() => ({ id
 route('GET', '/api/c/:cid/journals', ({ client, query }) => {
   const r = range(query);
   const book = ['GJ', 'SJ', 'PJ', 'CRB', 'CDB'].includes(query.book) ? query.book : null;
-  const js = all(`SELECT * FROM journals WHERE client_id=? AND date BETWEEN ? AND ? ${book ? 'AND book=?' : ''} ORDER BY date DESC, id DESC LIMIT 1000`, ...[client.id, r.from, r.to].concat(book ? [book] : []));
+  const where = `client_id=? AND date BETWEEN ? AND ? ${book ? 'AND book=?' : ''}`, args = [client.id, r.from, r.to].concat(book ? [book] : []);
+  const total = get(`SELECT COUNT(*) n FROM journals WHERE ${where}`, ...args).n;
+  const js = all(`SELECT * FROM journals WHERE ${where} ORDER BY date DESC, id DESC LIMIT ${JOURNAL_CAP}`, ...args);
   const byId = new Map(js.map((j) => [j.id, Object.assign(j, { lines: [] })]));
   if (js.length) for (const l of all(`SELECT l.*, a.code, a.name FROM lines l JOIN accounts a ON a.id=l.account_id JOIN journals j ON j.id=l.journal_id
       WHERE j.client_id=? AND j.date BETWEEN ? AND ? ORDER BY l.id`, client.id, r.from, r.to)) {
     const j = byId.get(l.journal_id);
     if (j) j.lines.push({ code: l.code, name: l.name, debit: P(l.debit), credit: P(l.credit) });
   }
-  return js;
+  return { entries: js, total, from: r.from, to: r.to }; // total > entries.length means the list was cut: a book printed from it would be incomplete, so the page says so
 });
 route('POST', '/api/c/:cid/journals', ({ client, body, user }) => tx(() => {
   const lines = (Array.isArray(body.lines) ? body.lines : []).slice(0, 100).map((l) => (l && typeof l === 'object' ? l : {})).map((l) => ({ account_id: ownAcct(client.id, l.account_id).id, debit: toC(l.debit), credit: toC(l.credit) }));
@@ -839,6 +947,7 @@ route('POST', '/api/ebir/open', ({ req }) => {
 // QAP = Alphalist Data Entry module layout, written from memory: validate before submitting.
 const dtxt = (v, max) => String(v || '').toUpperCase().replace(/&/g, ' AND ').replace(/["',]/g, ' ').replace(/[^\x20-\x7E\u00D1]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
 const dq = (v) => '"' + v + '"';
+const datc = (v) => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10); // older rows were saved before ATCs were checked
 const damt = (c) => (c / 100).toFixed(2);
 const dz = (c) => (c ? damt(c) : '0');
 function tinParts(t) {
@@ -887,7 +996,7 @@ function qapFile(c, y, m) {
   rows.forEach((x, i) => {
     const t = tinParts(x.tin);
     if (!t.ok) warn.push(`${r.mY}: payee ${x.name || '(no name)'} has no valid TIN`);
-    lines.push(['D1', '1601EQ', i + 1, t.tin, t.branch, dq(dtxt(x.name, 50)), '', '', '', r.mY, x.atc, Number(x.rate).toFixed(2), damt(x.base), damt(x.tax)].join(','));
+    lines.push(['D1', '1601EQ', i + 1, t.tin, t.branch, dq(dtxt(x.name, 50)), '', '', '', r.mY, datc(x.atc), Number(x.rate).toFixed(2), damt(x.base), damt(x.tax)].join(','));
   });
   lines.push(['C1', '1601EQ', own.tin, own.branch, r.mY, damt(rows.reduce((a, x) => a + x.base, 0)), damt(rows.reduce((a, x) => a + x.tax, 0))].join(','));
   return datFile(`${own.tin}${own.branch}${r.mm}${y}1601EQ.DAT`, 'QAP - Quarterly Alphalist of Payees (1601-EQ)', lines, rows.length, warn, false);
@@ -903,7 +1012,7 @@ function sawtFile(c, qr, form) {
     if (!t.ok) warn.push(`Withholding agent ${x.name || '(no name)'} has no valid TIN`);
     if (!x.atc) warn.push(`${x.name || '(no name)'}: no ATC recorded on the sale. Enter the ATC printed on the 2307.`);
     const rate = x.base ? (x.tax / x.base) * 100 : 0;
-    lines.push(['DSAWT', 'D' + form, i + 1, t.tin, t.branch, dq(dtxt(x.name, 50)), '', '', '', mY, '', x.atc || '', rate.toFixed(2), damt(x.base), damt(x.tax)].join(','));
+    lines.push(['DSAWT', 'D' + form, i + 1, t.tin, t.branch, dq(dtxt(x.name, 50)), '', '', '', mY, '', datc(x.atc), rate.toFixed(2), damt(x.base), damt(x.tax)].join(','));
   });
   lines.push(['CSAWT', 'C' + form, own.tin, own.branch, mY, damt(rows.reduce((a, x) => a + x.base, 0)), damt(rows.reduce((a, x) => a + x.tax, 0))].join(','));
   return datFile(`${own.tin}${own.branch}${pad(endM)}${qr.year}${form}.DAT`, `SAWT - Summary Alphalist of Withholding Taxes (${form})`, lines, rows.length, warn, true);
@@ -918,7 +1027,7 @@ function vatFigures(c, r) {
 route('GET', '/api/c/:cid/filing', ({ client: c, firm, query }) => {
   if (intl(c)) bad('The Filing Center covers Philippine BIR returns only');
   const r = quarterRange(query.year, query.q), y = r.year, q = r.q, period = `${y} Q${q}`;
-  genFilings(c, y);
+  seeYear(c, y);
   const filing = (form, per) => get('SELECT id,form,period,due_date,status,filed_date,ref_no,amount FROM filings WHERE client_id=? AND form=? AND period=?', c.id, form, per) || null;
   const own = tinParts(c.tin), checks = [], sheets = [];
   if (!own.ok) checks.push('The client has no valid TIN (9 digits, plus an optional 3 to 5 digit branch code). DAT files cannot be accepted without it.');
@@ -993,13 +1102,18 @@ route('GET', '/api/c/:cid/filing', ({ client: c, firm, query }) => {
 /* ---------- compliance ---------- */
 route('GET', '/api/c/:cid/filings', ({ client, query }) => {
   const y = yearOf(query.year);
-  if (y >= 2020 && y <= 2100) genFilings(client, y);
+  if (y >= 2020 && y <= 2100) seeYear(client, y);
   return all('SELECT * FROM filings WHERE client_id=? AND period LIKE ? ORDER BY due_date, form', client.id, y + '%').map((f) => Object.assign(f, { amount: f.amount == null ? null : P(f.amount) }));
 });
 route('PUT', '/api/c/:cid/filings/:id', ({ client, body, params }) => {
-  const filed = body.status === 'filed';
-  run('UPDATE filings SET status=?, filed_date=?, amount=?, ref_no=?, notes=? WHERE id=? AND client_id=?', filed ? 'filed' : 'pending',
-    filed ? (isDate(body.filed_date) ? body.filed_date : today()) : null, body.amount === '' || body.amount == null ? null : toC(body.amount), str(body.ref_no, 60), str(body.notes, 500), Number(params.id), client.id);
+  const f = get('SELECT * FROM filings WHERE id=? AND client_id=?', Number(params.id), client.id);
+  if (!f) throw new HttpError(404, 'Filing not found');
+  // Only what the form sent is changed: the Filing Center form has no notes box and must not wipe the notes.
+  const filed = body.status === undefined ? f.status === 'filed' : body.status === 'filed';
+  run('UPDATE filings SET status=?, filed_date=?, amount=?, ref_no=?, notes=? WHERE id=?', filed ? 'filed' : 'pending',
+    filed ? (isDate(body.filed_date) ? body.filed_date : f.filed_date || today()) : null,
+    body.amount === undefined ? f.amount : body.amount === '' || body.amount == null ? null : toC(body.amount),
+    body.ref_no === undefined ? f.ref_no : str(body.ref_no, 60), body.notes === undefined ? f.notes : str(body.notes, 500), f.id);
 });
 route('GET', '/api/deadlines', ({ firm }) => {
   ensureFilings(firm.id);
@@ -1014,38 +1128,72 @@ route('GET', '/api/billing', ({ firm }) => ({
   payments: all('SELECT * FROM billing WHERE firm_id=? ORDER BY id DESC LIMIT 30', firm.id).map((b) => Object.assign(b, { amount: P(b.amount) })),
 }));
 route('POST', '/api/billing/pay', ({ firm, body }) => {
+  throttle('billpay:' + firm.id, 5); // a rejected firm cannot flood the owner's queue with new tries
   const plan = PLANS[body.plan], months = Number(body.months);
   if (!plan || !plan.price || !TERMS[months]) bad('Choose a paid plan and a billing term');
-  const ref = str(body.ref_no, 60);
-  if (ref.length < 5) bad('Enter the GCash reference number of your payment');
+  const ref = str(body.ref_no, 60), key = refKey(ref);
+  if (key.length < 5) bad('Enter the GCash reference number of your payment');
   if (get("SELECT 1 FROM billing WHERE firm_id=? AND status='pending'", firm.id)) bad('You already have a payment waiting for confirmation');
-  run('INSERT INTO billing(firm_id,plan,months,amount,ref_no,created_at) VALUES(?,?,?,?,?,?)', firm.id, body.plan, months, plan.price * TERMS[months] * 100, ref, now());
+  if (refCount(key)) bad('That reference number is already on another payment. Check the number on your receipt; if it is right, contact support.');
+  run('INSERT INTO billing(id,firm_id,plan,months,amount,ref_no,created_at) VALUES(?,?,?,?,?,?,?)', nextId('billing'), firm.id, body.plan, months, plan.price * TERMS[months] * 100, ref, now());
 }, { admin: true });
+// One payment buys one plan term. References are compared without spaces, dashes or letter case.
+const refKey = (s) => String(s || '').replace(/[^0-9a-z]/gi, '').toUpperCase();
+function refCount(key, exceptBillingId = 0) { // payments that already carry this reference: waiting, approved, archived, or received through Ganap
+  return all("SELECT ref_no FROM billing WHERE status IN ('pending','approved') AND id<>?", exceptBillingId).filter((b) => refKey(b.ref_no) === key).length
+    + all('SELECT ref_no FROM billing_archive').filter((b) => refKey(b.ref_no) === key).length + all('SELECT ref FROM ganap_events').filter((e) => refKey(e.ref) === key).length;
+}
+// Approved payments of firms that later deleted their account. The operator's own income records must outlive the customer's data.
+db.exec('CREATE TABLE IF NOT EXISTS billing_archive(id INTEGER PRIMARY KEY, firm_name TEXT, plan TEXT NOT NULL, months INTEGER NOT NULL, amount INTEGER NOT NULL, ref_no TEXT, note TEXT, created_at TEXT, decided_at TEXT, deleted_at TEXT NOT NULL)');
 
 /* ---------- platform owner ---------- */
+// A line in a firm's own Activity Log for something the platform did to it (a plan change, a password reset by support).
+const auditFirm = (firmId, action) => { try { run('INSERT INTO audit(firm_id,user_id,user_name,client_id,action,at) VALUES(?,?,?,?,?,?)', firmId, null, 'KwentaKo', null, String(action).slice(0, 200), now()); } catch (e) { console.error('audit', e.message); } };
 function activate(firmId, plan, months) {
-  const f = get('SELECT * FROM firms WHERE id=?', firmId);
-  const start = f.plan === plan && f.plan_expires && f.plan_expires > today() ? new Date(f.plan_expires) : new Date();
+  const f = get('SELECT * FROM firms WHERE id=?', firmId), t = today();
+  const live = f.plan !== 'free' && !!PLANS[f.plan] && !!f.plan_expires && f.plan_expires >= t; // a paid plan that has not run out
+  let start = new Date();
+  if (live && f.plan === plan) start = new Date(f.plan_expires + 'T00:00:00');       // same plan: the new term is added to the end
+  else if (live) {                                                                  // another plan: the unused days keep their value
+    const daysLeft = Math.round((new Date(f.plan_expires + 'T00:00:00') - new Date(t + 'T00:00:00')) / 864e5);
+    start.setDate(start.getDate() + Math.ceil(daysLeft * PLANS[f.plan].price / PLANS[plan].price));
+  }
   start.setMonth(start.getMonth() + months);
   run('UPDATE firms SET plan=?, plan_expires=? WHERE id=?', plan, ymd(start), firmId);
+  auditFirm(firmId, `Plan is now ${PLANS[plan].name}, active until ${ymd(start)} (payment confirmed for ${months} month${months === 1 ? '' : 's'})`);
 }
-route('GET', '/api/owner', () => ({
-  settings: { gcash_number: setting('gcash_number'), gcash_name: setting('gcash_name'), pay_note: setting('pay_note'), ganap_url: ganapUrl(), legal_name: setting('legal_name', 'MAGIA Philippines'), legal_address: setting('legal_address'), legal_email: setting('legal_email'), legal_dpo: setting('legal_dpo') },
-  ganap: { secret_set: !!ganapSecret(), events: all("SELECT * FROM ganap_events WHERE status='unmatched' ORDER BY created_at DESC LIMIT 50").map((e) => Object.assign(e, { amount: P(e.amount) })) },
-  firms: all(`SELECT f.*, (SELECT COUNT(*) FROM users u WHERE u.firm_id=f.id) users, (SELECT COUNT(*) FROM clients c WHERE c.firm_id=f.id) clients,
-    (SELECT email FROM users u WHERE u.firm_id=f.id ORDER BY id LIMIT 1) email FROM firms f ORDER BY f.id DESC`).map((f) => Object.assign(f, { active_plan: planOf(f).key })),
-  payments: all('SELECT b.*, f.name firm FROM billing b JOIN firms f ON f.id=b.firm_id ORDER BY b.status=\'pending\' DESC, b.id DESC LIMIT 100').map((b) => Object.assign(b, { amount: P(b.amount) })),
-}), { owner: true });
+route('GET', '/api/owner', () => {
+  const seen = new Map(); // how many payments carry each reference, so a repeat stands out before it is approved
+  for (const b of all('SELECT ref_no FROM billing').concat(all('SELECT ref_no FROM billing_archive'), all('SELECT ref ref_no FROM ganap_events'))) { const k = refKey(b.ref_no); seen.set(k, (seen.get(k) || 0) + 1); }
+  const pay = (b) => Object.assign(b, { amount: P(b.amount), repeat: b.note && b.note.startsWith('Ganap') ? false : seen.get(refKey(b.ref_no)) > 1 });
+  return {
+    settings: { gcash_number: setting('gcash_number'), gcash_name: setting('gcash_name'), pay_note: setting('pay_note'), ganap_url: ganapUrl(), legal_name: setting('legal_name', 'MAGIA Philippines'), legal_address: setting('legal_address'), legal_email: setting('legal_email'), legal_dpo: setting('legal_dpo') },
+    ganap: { secret_set: !!ganapSecret(), events: all("SELECT * FROM ganap_events WHERE status IN ('unmatched','ignored') ORDER BY created_at DESC LIMIT 50").map((e) => Object.assign(e, { amount: P(e.amount) })) },
+    firms: all(`SELECT f.*, (SELECT COUNT(*) FROM users u WHERE u.firm_id=f.id) users, (SELECT COUNT(*) FROM clients c WHERE c.firm_id=f.id) clients,
+      (SELECT email FROM users u WHERE u.firm_id=f.id ORDER BY id LIMIT 1) email FROM firms f ORDER BY f.id DESC`).map((f) => Object.assign(f, { active_plan: planOf(f).key })),
+    // every payment that waits for a decision (oldest first, never cut off), then the newest 100 decided ones
+    payments: all("SELECT b.*, f.name firm, f.plan firm_plan, f.plan_expires firm_expires FROM billing b JOIN firms f ON f.id=b.firm_id WHERE b.status='pending' ORDER BY b.id LIMIT 2000")
+      .concat(all("SELECT b.*, f.name firm FROM billing b JOIN firms f ON f.id=b.firm_id WHERE b.status<>'pending' ORDER BY b.id DESC LIMIT 100")).map(pay),
+    archived: all('SELECT * FROM billing_archive ORDER BY id DESC LIMIT 100').map((b) => Object.assign(b, { amount: P(b.amount) })), // paid by firms that have since deleted their account
+    revenue: P(get("SELECT COALESCE(SUM(amount),0) s FROM billing WHERE status='approved'").s + get('SELECT COALESCE(SUM(amount),0) s FROM billing_archive').s),
+    pending_count: get("SELECT COUNT(*) n FROM billing WHERE status='pending'").n,
+  };
+}, { owner: true });
 route('POST', '/api/owner/payments/:id', ({ params, body }) => tx(() => {
   const b = get("SELECT * FROM billing WHERE id=? AND status='pending'", Number(params.id));
   if (!b) bad('Payment is not pending');
   const ok = body.action === 'approve';
+  if (ok && refCount(refKey(b.ref_no), b.id)) bad('Another payment, waiting or already approved, carries the same reference number. Reject the repeat; one payment buys one term.');
   run('UPDATE billing SET status=?, note=?, decided_at=? WHERE id=?', ok ? 'approved' : 'rejected', str(body.note), now(), b.id);
   if (ok) activate(b.firm_id, b.plan, b.months);
 }), { owner: true });
 route('PUT', '/api/owner/firms/:id', ({ params, body }) => {
   if (!PLANS[body.plan]) bad('Invalid plan');
-  run('UPDATE firms SET plan=?, plan_expires=? WHERE id=?', body.plan, body.plan === 'free' ? null : needDate(body.plan_expires), Number(params.id));
+  const f = get('SELECT id FROM firms WHERE id=?', Number(params.id));
+  if (!f) throw new HttpError(404, 'Firm not found');
+  const until = body.plan === 'free' ? null : needDate(body.plan_expires);
+  run('UPDATE firms SET plan=?, plan_expires=? WHERE id=?', body.plan, until, f.id);
+  auditFirm(f.id, until ? `KwentaKo set the plan to ${PLANS[body.plan].name}, active until ${until}` : 'KwentaKo set the plan to Free'); // the firm sees it in its own log
 }, { owner: true });
 route('PUT', '/api/owner/settings', ({ body }) => {
   if (str(body.ganap_secret, 200)) run('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', 'ganap_secret', str(body.ganap_secret, 200));
@@ -1067,29 +1215,53 @@ function importNum(v) {
   if (!Number.isFinite(n)) bad(`"${v}" is not a number`);
   return n;
 }
-const importYes = (v, def) => { const s = String(v ?? '').trim().toLowerCase(); return s === '' ? def : ['y', 'yes', 'true', '1'].includes(s); };
+// A cell that is not understood stops its row. Guessing would post the wrong tax without anyone noticing.
+const IMP_TERMS = { cash: 'cash', paid: 'cash', credit: 'credit', 'on account': 'credit', account: 'credit', charge: 'credit' };
+const IMP_VAT = { vatable: 'vatable', vat: 'vatable', zero: 'zero', 'zero rated': 'zero', exempt: 'exempt', 'vat exempt': 'exempt', nonvat: 'nonvat', 'non vat': 'nonvat' };
+const IMP_YES = { y: true, yes: true, true: true, 1: true, inclusive: true, n: false, no: false, false: false, 0: false, exclusive: false };
+const IMP_CAT = { goods: 'goods', services: 'services', service: 'services', capital: 'capital', 'capital goods': 'capital' };
+function importPick(v, map, column, use, def) {
+  const s = String(v ?? '').trim().toLowerCase().replace(/[\s_-]+/g, ' ');
+  if (s === '') return def;
+  if (!Object.prototype.hasOwnProperty.call(map, s)) bad(`${column} "${String(v).trim().slice(0, 30)}" is not understood. Use ${use}, or leave it blank.`);
+  return map[s];
+}
 function importRow(client, kind, r, uid) {
   const cid = client.id, code = String(r.account_code ?? '').trim();
   let acct = null;
   if (code) { acct = get('SELECT * FROM accounts WHERE client_id=? AND code=?', cid, code); if (!acct) bad(`No account with code ${code} in the chart of accounts`); }
-  const terms = ['credit', 'on account', 'account', 'charge'].includes(String(r.terms ?? '').trim().toLowerCase()) ? 'credit' : 'cash';
-  const base = { date: importDate(r.date), description: r.description, amount: importNum(r.amount), inclusive: importYes(r.vat_inclusive, true), terms,
-    account_id: acct ? acct.id : undefined, vat_class: String(r.vat_class ?? '').trim().toLowerCase() || undefined };
+  const vatClass = importPick(r.vat_class, IMP_VAT, 'vat_class', kind === 'sales' ? 'vatable, zero or exempt' : 'vatable, zero, exempt or nonvat');
+  const base = { date: importDate(r.date), description: r.description, amount: importNum(r.amount), inclusive: importPick(r.vat_inclusive, IMP_YES, 'vat_inclusive', 'yes or no', true),
+    terms: importPick(r.terms, IMP_TERMS, 'terms', 'cash or credit', 'cash'), account_id: acct ? acct.id : undefined, vat_class: vatClass };
   if (kind === 'sales') {
     if (acct && acct.type !== 'income') bad(`Account ${code} is not an income account`);
+    if (client.tax_type === 'vat' && vatClass === 'nonvat') bad('vat_class "nonvat" does not apply to the sales of a VAT-registered client. Use vatable, zero or exempt.');
+    if (client.tax_type !== 'vat' && vatClass && vatClass !== 'nonvat') bad(`vat_class "${vatClass}" does not apply: this client is not VAT-registered, so its sales carry no VAT. Leave vat_class blank.`);
     return createSale(client, { ...base, invoice_no: r.invoice_no, contact_name: r.customer, contact_tin: r.customer_tin, cwt_rate: importNum(r.cwt_rate), cwt_atc: r.cwt_atc }, uid);
   }
   if (!acct) bad('account_code is required (an expense or asset account)');
   if (acct.type !== 'expense' && acct.type !== 'asset') bad(`Account ${code} is not an expense or asset account`);
-  return createPurchase(client, { ...base, ref_no: r.ref_no, contact_name: r.supplier, contact_tin: r.supplier_tin, category: String(r.category ?? '').trim().toLowerCase(), ewt_rate: importNum(r.ewt_rate), atc: r.atc }, uid);
+  return createPurchase(client, { ...base, ref_no: r.ref_no, contact_name: r.supplier, contact_tin: r.supplier_tin, category: importPick(r.category, IMP_CAT, 'category', 'goods, services or capital', 'goods'), ewt_rate: importNum(r.ewt_rate), atc: r.atc }, uid);
 }
 // dry:true checks every row and saves nothing. A real import is all-or-nothing: one bad row stops the whole file.
-route('POST', '/api/c/:cid/import', ({ client, firm, body, user }) => {
+route('POST', '/api/c/:cid/import', ({ client, firm, body, user, flags }) => {
+  flags.noAudit = true; // a check that saves nothing is not a change; a real import writes its own log line below
   needFeature(firm, 'import');
   if (body.kind !== 'sales' && body.kind !== 'purchases') bad('Choose sales or purchases');
   const rows = Array.isArray(body.rows) ? body.rows : [];
   if (!rows.length) bad('The file has no rows');
   if (rows.length > 500) bad('Import up to 500 rows at a time');
+  // Not an error, but worth a look before importing: a document number that is already in the books, or twice in the file.
+  const sale = body.kind === 'sales', warnings = [], inFile = new Set();
+  const docKey = (no, who) => str(no, 40).toLowerCase() + (sale ? '' : '|' + str(who, 150).toLowerCase()); // a supplier's OR number is only unique per supplier
+  const inBooks = new Set(all(sale ? "SELECT invoice_no no, '' who FROM sales WHERE client_id=? AND COALESCE(invoice_no,'')<>''"
+    : "SELECT p.ref_no no, COALESCE(k.name,'') who FROM purchases p LEFT JOIN contacts k ON k.id=p.contact_id WHERE p.client_id=? AND COALESCE(p.ref_no,'')<>''", client.id).map((x) => docKey(x.no, x.who)));
+  rows.forEach((r, i) => {
+    const no = str(r && (sale ? r.invoice_no : r.ref_no), 40); if (!no) return;
+    const k = docKey(no, r.supplier);
+    if (inBooks.has(k)) warnings.push({ row: i + 2, warning: `${no} is already recorded for this client` }); else if (inFile.has(k)) warnings.push({ row: i + 2, warning: `${no} appears more than once in this file` });
+    inFile.add(k);
+  });
   const errors = []; let total = 0, valid = 0;
   db.exec('BEGIN');
   try {
@@ -1107,7 +1279,8 @@ route('POST', '/api/c/:cid/import', ({ client, firm, body, user }) => {
     });
     const commit = !body.dry && !errors.length;
     db.exec(commit ? 'COMMIT' : 'ROLLBACK');
-    return { imported: commit ? valid : 0, valid, rows: rows.length, errors, total: P(total) };
+    if (commit) audit(user, client.id, `Imported ${valid} ${sale ? 'sales' : 'purchase'} row(s) from CSV`);
+    return { imported: commit ? valid : 0, valid, rows: rows.length, errors, warnings, total: P(total) };
   } catch (e) { db.exec('ROLLBACK'); throw e; }
 });
 
@@ -1129,12 +1302,15 @@ route('GET', '/api/c/:cid/recon', ({ client, firm, query }) => {
     cleared_balance: P(clearedBal(a.id)),
     items: all('SELECT l.id, j.date, j.ref, j.memo, j.book, l.debit, l.credit FROM lines l JOIN journals j ON j.id=l.journal_id WHERE l.account_id=? AND l.recon_id IS NULL AND j.date<=? ORDER BY j.date, l.id', a.id, date)
       .map((l) => Object.assign(l, { debit: P(l.debit), credit: P(l.credit) })),
-    history: all('SELECT r.*, u.name by_name FROM recons r LEFT JOIN users u ON u.id=r.created_by WHERE r.client_id=? AND r.account_id=? ORDER BY r.id DESC LIMIT 12', client.id, a.id).map((r) => Object.assign(r, { stmt_balance: P(r.stmt_balance) })),
+    history: all('SELECT r.*, u.name by_name FROM recons r LEFT JOIN users u ON u.id=r.created_by AND u.firm_id=? WHERE r.client_id=? AND r.account_id=? ORDER BY r.id DESC LIMIT 12', firm.id, client.id, a.id).map((r) => Object.assign(r, { stmt_balance: P(r.stmt_balance) })),
   };
 });
 route('POST', '/api/c/:cid/recon', ({ client, firm, body, user }) => tx(() => {
   needFeature(firm, 'bankrec');
   const a = cashAcct(client.id, body.account_id), date = needDate(body.date), stmt = toC(body.stmt_balance);
+  // Statements are reconciled in order. An earlier date would be checked against a balance that already holds later entries.
+  const last = get('SELECT MAX(stmt_date) d FROM recons WHERE client_id=? AND account_id=?', client.id, a.id).d;
+  if (last && date < last) bad(`This account is already reconciled through ${last}. Use a statement date on or after that, or undo that reconciliation first.`);
   const ids = [...new Set((Array.isArray(body.line_ids) ? body.line_ids : []).map(Number).filter(Number.isInteger))];
   let ticked = 0;
   for (const id of ids) {
@@ -1172,36 +1348,50 @@ route('POST', '/api/ganap/webhook', ({ req, body }) => {
   const sig = String(req.headers['x-ganap-signature'] || '').trim().toLowerCase();
   const want = crypto.createHmac('sha256', secret).update(req.rawBody || Buffer.alloc(0)).digest('hex');
   if (!/^[0-9a-f]{64}$/.test(sig) || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(want))) throw new HttpError(401, 'Bad signature');
-  if ((body.event && body.event !== 'transaction.paid') || (body.status && body.status !== 'paid')) return { ignored: true };
-  const ref = str(body.referenceNumber, 80);
+  const obj = (v) => (v && typeof v === 'object' ? v : {}), cust = obj(body.customer), meta = obj(body.metadata);
+  const ref = str(body.referenceNumber, 80), event = str(body.event, 60).toLowerCase(), status = str(body.status, 60).toLowerCase();
+  const amountC = Math.round(Number(body.amount) * 100) || 0, email = str(cust.email, 120).toLowerCase(), name = str(cust.name, 120);
+  // A plan is activated only by a notice that says "paid", and nothing in it may say otherwise. Any other signed notice
+  // activates nothing but is kept, so the owner can see it and decide: Ganap's real wording was never tried with a live payment.
+  const paid = (event || status) && (!event || event === 'transaction.paid') && (!status || status === 'paid');
+  if (!paid) {
+    if (ref && !get('SELECT 1 FROM ganap_events WHERE ref=?', ref)) run('INSERT INTO ganap_events(ref,amount,email,name,status,firm_id,detail,created_at) VALUES(?,?,?,?,?,?,?,?)', ref, amountC, email, name, 'ignored', null,
+      `Not marked as paid (event: ${event || 'none'}, status: ${status || 'none'}). Check it in Ganap before matching.`, now());
+    return { ignored: true };
+  }
   if (!ref) bad('referenceNumber is missing');
   return tx(() => {
-    if (get('SELECT 1 FROM ganap_events WHERE ref=?', ref)) return { duplicate: true }; // Ganap delivers at least once
-    const cust = body.customer || {}, meta = body.metadata || {};
-    const amountC = Math.round(Number(body.amount) * 100) || 0, email = str(cust.email, 120).toLowerCase(), name = str(cust.name, 120);
+    const prev = get('SELECT status FROM ganap_events WHERE ref=?', ref);
+    if (prev && prev.status !== 'ignored' && prev.status !== 'ignored-dismissed') return { duplicate: true }; // Ganap delivers at least once
+    if (prev) run('DELETE FROM ganap_events WHERE ref=?', ref);         // an earlier "pending" notice of this payment makes way for the paid one
     const offer = !body.currency || body.currency === 'PHP' ? ganapOffer(amountC) : null;
     const m = /^kk-([0-9]+)$/.exec(String(body.externalReference || ''));
     let firm = Number(meta.firm_id) || m ? get('SELECT * FROM firms WHERE id=?', Number(meta.firm_id) || Number(m[1])) : null;
     if (!firm && email) { const u = get('SELECT firm_id FROM users WHERE email=?', email); if (u) firm = get('SELECT * FROM firms WHERE id=?', u.firm_id); }
-    const ok = !!(firm && offer);
-    const detail = ok ? `${PLANS[offer.plan].name}, ${offer.months} month(s)` : !offer ? 'Amount does not match a plan price' : 'No KwentaKo account uses this email';
+    // The payer types the email on a public page, so a payment must never take away a plan someone else paid for:
+    // a firm that is on a different paid plan is left as it is and the owner decides.
+    const cur = firm ? planOf(firm).key : 'free', clash = !!(firm && offer) && cur !== 'free' && cur !== offer.plan;
+    const ok = !!(firm && offer) && !clash;
+    const detail = ok ? `${PLANS[offer.plan].name}, ${offer.months} month(s)` : !offer ? 'Amount does not match a plan price' : !firm ? 'No KwentaKo account uses this email'
+      : `Paid for ${PLANS[offer.plan].name}, ${offer.months} month(s), but ${firm.name} is on ${PLANS[cur].name} until ${firm.plan_expires}`;
     run('INSERT INTO ganap_events(ref,amount,email,name,status,firm_id,detail,created_at) VALUES(?,?,?,?,?,?,?,?)', ref, amountC, email, name, ok ? 'activated' : 'unmatched', firm ? firm.id : null, detail, now());
     if (ok) {
-      run("INSERT INTO billing(firm_id,plan,months,amount,ref_no,status,note,created_at,decided_at) VALUES(?,?,?,?,?,'approved','Ganap (automatic)',?,?)", firm.id, offer.plan, offer.months, amountC, ref, now(), now());
+      run("INSERT INTO billing(id,firm_id,plan,months,amount,ref_no,status,note,created_at,decided_at) VALUES(?,?,?,?,?,?,'approved','Ganap (automatic)',?,?)", nextId('billing'), firm.id, offer.plan, offer.months, amountC, ref, now(), now());
       activate(firm.id, offer.plan, offer.months);
     }
     return { status: ok ? 'activated' : 'unmatched' };
   });
 }, { public: true });
-// the owner matches a payment that could not be matched automatically (different email, odd amount)
+// the owner matches a payment that could not be matched automatically (different email, odd amount, another plan, unclear notice)
 route('POST', '/api/owner/ganap/:ref', ({ params, body }) => tx(() => {
-  const e = get("SELECT * FROM ganap_events WHERE ref=? AND status='unmatched'", params.ref);
+  const e = get("SELECT * FROM ganap_events WHERE ref=? AND status IN ('unmatched','ignored')", params.ref);
   if (!e) bad('Payment is not waiting to be matched');
-  if (body.action === 'dismiss') { run("UPDATE ganap_events SET status='dismissed' WHERE ref=?", e.ref); return; }
+  // a dismissed "not paid" notice must not block the "paid" notice of the same payment if Ganap sends it later
+  if (body.action === 'dismiss') { run('UPDATE ganap_events SET status=? WHERE ref=?', e.status === 'ignored' ? 'ignored-dismissed' : 'dismissed', e.ref); return; }
   const months = Number(body.months);
   if (!get('SELECT 1 FROM firms WHERE id=?', Number(body.firm_id)) || !PLANS[body.plan] || !PLANS[body.plan].price || !(months >= 1 && months <= 36)) bad('Choose a firm, a paid plan and the number of months');
   run("UPDATE ganap_events SET status='activated', firm_id=?, detail=? WHERE ref=?", Number(body.firm_id), `${PLANS[body.plan].name}, ${months} month(s), matched by owner`, e.ref);
-  run("INSERT INTO billing(firm_id,plan,months,amount,ref_no,status,note,created_at,decided_at) VALUES(?,?,?,?,?,'approved','Ganap (matched by owner)',?,?)", Number(body.firm_id), body.plan, months, e.amount, e.ref, now(), now());
+  run("INSERT INTO billing(id,firm_id,plan,months,amount,ref_no,status,note,created_at,decided_at) VALUES(?,?,?,?,?,?,'approved','Ganap (matched by owner)',?,?)", nextId('billing'), Number(body.firm_id), body.plan, months, e.amount, e.ref, now(), now());
   activate(Number(body.firm_id), body.plan, months);
 }), { owner: true });
 
@@ -1216,20 +1406,38 @@ const AUDIT = [
   ['POST', /^c\/\d+\/import$/, 'Imported rows from CSV'], ['POST', /^c\/\d+\/recon$/, 'Finished a bank reconciliation'], ['DELETE', /^c\/\d+\/recon\/(\d+)$/, 'Undid bank reconciliation #$1'],
   ['PUT', /^c\/\d+\/filings\/(\d+)$/, 'Updated filing #$1'], ['PUT', /^c\/\d+\/lock$/, 'Changed the books lock date'],
   ['POST', /^c\/\d+\/accounts$/, 'Added an account'], ['PUT', /^c\/\d+\/accounts\/(\d+)$/, 'Edited account #$1'], ['POST', /^c\/\d+\/contacts$/, 'Added a contact'], ['PUT', /^c\/\d+\/contacts\/(\d+)$/, 'Edited contact #$1'], ['DELETE', /^c\/\d+\/contacts\/(\d+)$/, 'Deleted contact #$1'],
-  ['POST', /^clients$/, 'Added a client'], ['PUT', /^c\/\d+$/, 'Edited the client profile'], ['DELETE', /^c\/\d+$/, 'Deleted a client'], ['POST', /^demo$/, 'Loaded the sample client'],
+  ['POST', /^clients$/, 'Added a client'], ['PUT', /^c\/\d+$/, 'Edited the client profile'], ['POST', /^demo$/, 'Loaded the sample client'],
   ['POST', /^users$/, 'Added a team member'], ['DELETE', /^users\/(\d+)$/, 'Removed team member #$1'], ['POST', /^users\/(\d+)\/password$/, 'Reset the password of user #$1'], ['POST', /^password$/, 'Changed own password'],
   ['POST', /^billing\/pay$/, 'Submitted a plan payment'], ['POST', /^owner\/payments\/(\d+)$/, 'Decided plan payment #$1'], ['PUT', /^owner\/firms\/(\d+)$/, 'Set the plan of firm #$1'],
   ['POST', /^owner\/firms\/(\d+)\/reset-password$/, 'Reset the admin password of firm #$1'], ['PUT', /^owner\/settings$/, 'Changed platform settings'], ['POST', /^owner\/ganap\/.+$/, 'Matched or dismissed a Ganap payment'],
 ];
-function audit(user, clientId, action) {
-  try { run('INSERT INTO audit(firm_id,user_id,user_name,client_id,action,at) VALUES(?,?,?,?,?,?)', user.firm_id, user.id, user.name, clientId ? Number(clientId) : null, String(action).slice(0, 200), now()); } catch (e) { console.error('audit', e.message); }
+if (!all('PRAGMA table_info(audit)').some((c) => c.name === 'client_name')) db.exec('ALTER TABLE audit ADD COLUMN client_name TEXT');
+// The client's name is written into the log line itself, so the line still says which client after that client is deleted.
+function audit(user, clientId, action, clientName) {
+  try {
+    const cid = clientId ? Number(clientId) : null;
+    if (cid && clientName === undefined) clientName = (get('SELECT name FROM clients WHERE id=? AND firm_id=?', cid, user.firm_id) || {}).name;
+    run('INSERT INTO audit(firm_id,user_id,user_name,client_id,client_name,action,at) VALUES(?,?,?,?,?,?,?)', user.firm_id, user.id, user.name, cid, clientName || null, String(action).slice(0, 200), now());
+  } catch (e) { console.error('audit', e.message); }
 }
 function auditRequest(user, clientId, method, pathname) {
   const p = pathname.replace(/^\/api\//, '');
   for (const [m, re, label] of AUDIT) { const hit = m === method && re.exec(p); if (hit) return audit(user, clientId, label.replace('$1', hit[1] || '')); }
   audit(user, clientId, `${method} ${p}`);
 }
-route('GET', '/api/audit', ({ firm }) => all('SELECT a.id, a.at, a.user_name, a.action, c.name client FROM audit a LEFT JOIN clients c ON c.id=a.client_id WHERE a.firm_id=? ORDER BY a.id DESC LIMIT 500', firm.id), { admin: true });
+// A client is looked up only inside the same firm: an id alone must never pull in another firm's client name.
+const AUDIT_ROWS = "SELECT a.id, a.at, a.user_name, a.action, COALESCE(c.name, a.client_name) client FROM audit a LEFT JOIN clients c ON c.id=a.client_id AND c.firm_id=a.firm_id WHERE a.firm_id=?";
+route('GET', '/api/audit', ({ firm, query }) => {
+  const before = Math.max(0, Math.trunc(Number(query.before)) || 0); // "Load older": rows with an id below this one
+  return all(`${AUDIT_ROWS} AND (?=0 OR a.id<?) ORDER BY a.id DESC LIMIT 500`, firm.id, before, before);
+}, { admin: true });
+// Start-up tidying, in this order. First: ids that old log lines, payments or entries still mention are never handed out again.
+for (const [table, refs] of [['firms', ['audit.firm_id', 'ganap_events.firm_id']], ['users', ['audit.user_id', 'recons.created_by', 'journals.created_by']], ['clients', ['audit.client_id']], ['billing', []]]) {
+  const used = Math.max(...refs.map((r) => { const [t, col] = r.split('.'); return get(`SELECT COALESCE(MAX(${col}),0) m FROM ${t}`).m; }), get(`SELECT COALESCE(MAX(id),0) m FROM ${table}`).m);
+  run('INSERT INTO seq(name,next) VALUES(?,?) ON CONFLICT(name) DO UPDATE SET next=MAX(next,excluded.next)', table, used + 1);
+}
+// Then: log lines of firms that no longer exist carry the name of whoever deleted them, so they go.
+run('DELETE FROM audit WHERE firm_id<>0 AND firm_id NOT IN (SELECT id FROM firms)');
 
 // period lock: nothing dated on or before the lock date can be added or removed
 function openPeriod(cid, date) {
@@ -1243,15 +1451,18 @@ route('PUT', '/api/c/:cid/lock', ({ client, body }) => {
 }, { admin: true });
 
 // passwords
-function setPassword(userId, pw, keepToken) {
-  if (String(pw || '').length < 8) bad('Password must be at least 8 characters');
-  run('UPDATE users SET pass=? WHERE id=?', hashPass(String(pw)), userId);
-  run('DELETE FROM sessions WHERE user_id=? AND token<>?', userId, keepToken || ''); // sign out other devices
+function setPassword(userId, pw) {
+  const owner = !!(get('SELECT is_owner FROM users WHERE id=?', userId) || {}).is_owner;
+  pw = pwOf(pw);
+  if (pw.length < (owner ? OWNER_PW : 8)) bad(owner ? `The platform owner's password must be at least ${OWNER_PW} characters` : 'Password must be at least 8 characters');
+  run('UPDATE users SET pass=? WHERE id=?', hashPass(pw), userId);
+  run('DELETE FROM sessions WHERE user_id=?', userId); // every sign-in of this user ends, including a cookie someone may have copied
 }
-route('POST', '/api/password', ({ user, body, req }) => {
+route('POST', '/api/password', ({ user, body, req, res }) => {
   throttle('pw:' + user.id);
-  if (!checkPass(String(body.current || ''), user.pass)) bad('Current password is wrong');
-  setPassword(user.id, body.password, sha(cookie(req, 'kk_sid') || ''));
+  if (!checkPass(pwOf(body.current), user.pass)) bad('Current password is wrong');
+  setPassword(user.id, body.password);
+  startSession(req, res, user.id); // this device stays signed in, on a new cookie
 });
 route('POST', '/api/users/:id/password', ({ firm, user, params, body }) => {
   const u = get('SELECT * FROM users WHERE id=? AND firm_id=?', Number(params.id), firm.id);
@@ -1263,6 +1474,7 @@ route('POST', '/api/owner/firms/:id/reset-password', ({ params }) => {
   if (!u) bad('This firm has no admin account to reset');
   const temp = crypto.randomBytes(9).toString('base64url');
   setPassword(u.id, temp);
+  auditFirm(u.firm_id, `KwentaKo support reset the password of ${u.email}`); // the firm sees it in its own Activity Log
   return { email: u.email, name: u.name, temp }; // shown once to the platform owner, never stored in plain text
 }, { owner: true });
 
@@ -1277,14 +1489,23 @@ function firmData(firm) {
       journals: rows('SELECT * FROM journals WHERE client_id=?', c.id).map((j) => Object.assign(j, { lines: rows('SELECT account_id,debit,credit,recon_id FROM lines WHERE journal_id=?', j.id) })),
       sales: rows('SELECT * FROM sales WHERE client_id=?', c.id), purchases: rows('SELECT * FROM purchases WHERE client_id=?', c.id), payments: rows('SELECT * FROM payments WHERE client_id=?', c.id),
       filings: rows('SELECT * FROM filings WHERE client_id=?', c.id), reconciliations: rows('SELECT * FROM recons WHERE client_id=?', c.id) })),
-    note: 'Amounts are in centavos.' };
+    activity_log: all(`${AUDIT_ROWS} ORDER BY a.id`, firm.id).map((a) => ({ at: a.at, user: a.user_name, client: a.client, action: a.action })),
+    note: 'Amounts are in centavos. Times are in UTC.' };
 }
 route('GET', '/api/export', ({ firm, user }) => { audit(user, null, 'Downloaded a full copy of the firm data'); return firmData(firm); }, { admin: true });
-route('POST', '/api/firm/delete', ({ firm, user, body, res }) => {
-  if (user.is_owner) bad('The platform owner account cannot be deleted here');
-  if (!checkPass(String(body.password || ''), user.pass)) bad('Password is wrong');
+route('POST', '/api/firm/delete', ({ firm, user, body, res, flags }) => {
+  throttle('pw:' + user.id); // same budget as a password change: this route must not be a faster way to test passwords
+  if (holdsOwner(firm.id)) bad('The firm that holds the platform owner account cannot be deleted here');
+  if (!checkPass(pwOf(body.password), user.pass)) bad('Password is wrong');
   if (str(body.confirm, 150).toLowerCase() !== firm.name.toLowerCase()) bad('Type the firm name exactly to confirm');
-  tx(() => { run('DELETE FROM audit WHERE firm_id=?', firm.id); run('DELETE FROM firms WHERE id=?', firm.id); run('INSERT INTO audit(firm_id,action,at) VALUES(0,?,?)', 'A firm deleted its account and all of its data', now()); });
+  tx(() => {
+    // What the operator received stays on record (tax and accounting rules); the payer's name and email do not.
+    run("INSERT INTO billing_archive(firm_name,plan,months,amount,ref_no,note,created_at,decided_at,deleted_at) SELECT ?,plan,months,amount,ref_no,note,created_at,decided_at,? FROM billing WHERE firm_id=? AND status='approved'", firm.name, now(), firm.id);
+    run("UPDATE ganap_events SET email='', name='' WHERE firm_id=? OR email IN (SELECT email FROM users WHERE firm_id=?)", firm.id, firm.id);
+    run('DELETE FROM audit WHERE firm_id=?', firm.id); run('DELETE FROM firms WHERE id=?', firm.id);
+    run('INSERT INTO audit(firm_id,action,at) VALUES(0,?,?)', 'A firm deleted its account and all of its data', now());
+  });
+  flags.noAudit = true; // the firm and its log are gone: a line written now would be an orphan with the admin's name on it
   res.setHeader('Set-Cookie', 'kk_sid=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0');
 }, { admin: true });
 
@@ -1297,8 +1518,14 @@ function backup() {
   try {
     const dir = path.join(DATA, 'backups'); fs.mkdirSync(dir, { recursive: true });
     const file = path.join(dir, `kwentako-${today()}.db`);
-    if (!fs.existsSync(file)) db.exec(`VACUUM INTO '${file.replace(/'/g, "''")}'`);
-    const old = fs.readdirSync(dir).filter((f) => /^kwentako-\d{4}-\d{2}-\d{2}\.db$/.test(f)).sort().reverse().slice(14);
+    // A backup never fills the disk: it is skipped (and logged) unless there is room for it twice over.
+    let room = Infinity; try { const st = fs.statfsSync(dir); room = st.bavail * st.bsize; } catch { /* not supported here: go ahead */ }
+    const dbSize = fs.statSync(path.join(DATA, 'kwentako.db')).size;
+    if (!fs.existsSync(file) && room < dbSize * 2 + 50e6) console.error(`backup skipped: only ${Math.round(room / 1e6)} MB free on the data disk`);
+    else if (!fs.existsSync(file)) db.exec(`VACUUM INTO '${file.replace(/'/g, "''")}'`);
+    // the newest 14, and none older than 30 days (the Privacy Policy promises deleted data leaves the backups within 30 days)
+    const cutoff = ymd(new Date(Date.now() - 30 * 864e5));
+    const old = fs.readdirSync(dir).filter((f) => /^kwentako-\d{4}-\d{2}-\d{2}\.db$/.test(f)).sort().reverse().filter((f, i) => i >= 14 || f.slice(9, 19) < cutoff);
     for (const f of old) fs.rmSync(path.join(dir, f), { force: true });
   } catch (e) { console.error('backup failed:', e.message); }
 }
@@ -1306,6 +1533,12 @@ function backup() {
 if (setting('mig_weekend') !== '1') {
   for (const f of all("SELECT id, due_date FROM filings WHERE status='pending'")) { const d = workday(f.due_date); if (d !== f.due_date) run('UPDATE filings SET due_date=? WHERE id=?', d, f.id); }
   run("INSERT INTO settings(key,value) VALUES('mig_weekend','1') ON CONFLICT(key) DO UPDATE SET value='1'");
+}
+// one-time: the old version handed out the id of a deleted firm again, so that firm's last log line (with its admin's name)
+// could show up in the newer firm. No firm has log lines from before it existed.
+if (setting('mig_audit_age') !== '1') {
+  run('DELETE FROM audit WHERE firm_id<>0 AND at < (SELECT created_at FROM firms f WHERE f.id=audit.firm_id)');
+  run("INSERT INTO settings(key,value) VALUES('mig_audit_age','1') ON CONFLICT(key) DO UPDATE SET value='1'");
 }
 
 // expired sign-ins are of no use to anyone
@@ -1334,4 +1567,4 @@ if (require.main === module) {
     publicServer.listen(PUBLIC_PORT, '127.0.0.1', () => console.log(`KwentaKo public door at http://127.0.0.1:${PUBLIC_PORT} (point the HTTPS tunnel here)`));
   }
 }
-module.exports = { server, publicServer, db };
+module.exports = { server, publicServer, db, backup };
