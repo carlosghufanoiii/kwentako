@@ -531,6 +531,20 @@ function clientIp(req) {
   const named = isPublic(req) && IP_HEADER ? String(req.headers[IP_HEADER] || '').trim() : '', xf = isPublic(req) ? String(req.headers['x-forwarded-for'] || '').split(',').map((s) => s.trim()).filter(Boolean) : [];
   return /^[0-9a-fA-F:.]{3,45}$/.test(named) ? named : xf.length ? xf[xf.length - 1] : req.socket.remoteAddress; // e.g. cf-connecting-ip where the host sits behind Cloudflare
 }
+// "I am human" check (Cloudflare Turnstile) on sign-up and sign-in. On only when the host sets both keys; this PC has none.
+const CAPTCHA_SITE = String(process.env.KWENTAKO_TURNSTILE_SITEKEY || '').trim(), CAPTCHA_SECRET = String(process.env.KWENTAKO_TURNSTILE_SECRET || '').trim();
+const CAPTCHA_URL = process.env.KWENTAKO_TURNSTILE_VERIFY_URL || 'https://challenges.cloudflare.com/turnstile/v0/siteverify'; // changed only by the tests
+async function humanCheck(req, body) {
+  if (!CAPTCHA_SITE || !CAPTCHA_SECRET) return;
+  const token = typeof body.captcha === 'string' ? body.captcha.slice(0, 2048) : '';
+  if (!token) throw new HttpError(400, 'Please complete the "I am human" check.');
+  let r;
+  try {
+    const res = await fetch(CAPTCHA_URL, { method: 'POST', body: new URLSearchParams({ secret: CAPTCHA_SECRET, response: token, remoteip: clientIp(req) }), signal: AbortSignal.timeout(8000) });
+    r = await res.json();
+  } catch (e) { console.error('human check unreachable, request let through:', e.message); return; } // a Cloudflare outage must not shut every customer out
+  if (!r || r.success !== true) throw new HttpError(400, 'The "I am human" check failed or expired. Please try it again.');
+}
 // For attempt limits: one IPv6 home or server usually owns a whole /64, so its addresses count as one visitor.
 function ipKey(ip) {
   const s = String(ip || '').toLowerCase().replace(/^::ffff:(?=\d+\.)/, '');
@@ -594,7 +608,8 @@ publicServer = http.createServer(handle);
 for (const s of [server, publicServer]) s.timeout = 120000; // a connection with nothing moving for 2 minutes is closed, so stalled visitors cannot pile up
 
 /* ---------- auth ---------- */
-route('POST', '/api/register', ({ body, res, req }) => {
+route('GET', '/api/captcha', () => ({ site_key: CAPTCHA_SECRET ? CAPTCHA_SITE : '' }), { public: true });
+route('POST', '/api/register', async ({ body, res, req }) => {
   throttle('reg:' + ipKey(clientIp(req)));
   if (recent('reg-all').length >= REG_ALL) throw new HttpError(429, 'Many accounts are being created right now. Please try again in a few minutes.'); // no flood of sign-ups can fill the disk
   const email = str(body.email, 120).toLowerCase(), name = str(body.name, 80), firmName = str(body.firm, 120), pw = typeof body.password === 'string' ? body.password : '';
@@ -602,6 +617,7 @@ route('POST', '/api/register', ({ body, res, req }) => {
   if (!name || !firmName) bad('Name and firm name are required');
   if (pw.length < 8) bad('Password must be at least 8 characters');
   if (!body.agree) bad('Please agree to the Terms of Service and the Privacy Policy');
+  await humanCheck(req, body); // before the "already registered" answer, so programs cannot test lists of emails
   if (get('SELECT 1 FROM users WHERE email=?', email)) bad('That email is already registered');
   const first = OWNER_EMAIL ? email === OWNER_EMAIL && !get('SELECT 1 FROM users WHERE is_owner=1') : !get('SELECT 1 FROM users LIMIT 1'); // platform owner: the pinned email if one is set, else the first account ever
   if (first && pw.length < OWNER_PW) bad(`This account will run the whole platform (the Owner Console), so its password must be at least ${OWNER_PW} characters`);
@@ -616,10 +632,11 @@ route('POST', '/api/register', ({ body, res, req }) => {
   startSession(req, res, uid);
   rememberDevice(req, res, uid);
 }, { public: true });
-route('POST', '/api/login', ({ body, res, req }) => {
+route('POST', '/api/login', async ({ body, res, req }) => {
   const email = str(body.email, 120).toLowerCase(), ip = clientIp(req), ik = ipKey(ip);
   throttle('login-ip:' + ik, 60);                 // one address cannot try many accounts
   throttle('login:' + ik + ':' + email);
+  await humanCheck(req, body);
   const u = get('SELECT * FROM users WHERE email=?', email);
   // Wrong passwords are also counted per account across all addresses, so changing address gains a guesser nothing.
   // A browser that has signed in to this account before (device cookie), or an address it signed in from since start-up,
@@ -1124,7 +1141,7 @@ route('GET', '/api/deadlines', ({ firm }) => {
 /* ---------- billing ---------- */
 route('GET', '/api/billing', ({ firm }) => ({
   plans: PLANS, terms: TERMS, gcash: { number: setting('gcash_number'), name: setting('gcash_name'), note: setting('pay_note') },
-  ganap: ganapSecret() && ganapUrl() ? { url: ganapUrl(), amount: PLANS.pro.price } : null,
+  ganap: ganapReady() ? { online: true } : null,
   payments: all('SELECT * FROM billing WHERE firm_id=? ORDER BY id DESC LIMIT 30', firm.id).map((b) => Object.assign(b, { amount: P(b.amount) })),
 }));
 route('POST', '/api/billing/pay', ({ firm, body }) => {
@@ -1167,7 +1184,7 @@ route('GET', '/api/owner', () => {
   for (const b of all('SELECT ref_no FROM billing').concat(all('SELECT ref_no FROM billing_archive'), all('SELECT ref ref_no FROM ganap_events'))) { const k = refKey(b.ref_no); seen.set(k, (seen.get(k) || 0) + 1); }
   const pay = (b) => Object.assign(b, { amount: P(b.amount), repeat: b.note && b.note.startsWith('Ganap') ? false : seen.get(refKey(b.ref_no)) > 1 });
   return {
-    settings: { gcash_number: setting('gcash_number'), gcash_name: setting('gcash_name'), pay_note: setting('pay_note'), ganap_url: ganapUrl(), legal_name: setting('legal_name', 'MAGIA Philippines'), legal_address: setting('legal_address'), legal_email: setting('legal_email'), legal_dpo: setting('legal_dpo') },
+    settings: { gcash_number: setting('gcash_number'), gcash_name: setting('gcash_name'), pay_note: setting('pay_note'), ganap_project: ganapProject(), legal_name: setting('legal_name', 'MAGIA Philippines'), legal_address: setting('legal_address'), legal_email: setting('legal_email'), legal_dpo: setting('legal_dpo') },
     ganap: { secret_set: !!ganapSecret(), events: all("SELECT * FROM ganap_events WHERE status IN ('unmatched','ignored') ORDER BY created_at DESC LIMIT 50").map((e) => Object.assign(e, { amount: P(e.amount) })) },
     firms: all(`SELECT f.*, (SELECT COUNT(*) FROM users u WHERE u.firm_id=f.id) users, (SELECT COUNT(*) FROM clients c WHERE c.firm_id=f.id) clients,
       (SELECT email FROM users u WHERE u.firm_id=f.id ORDER BY id LIMIT 1) email FROM firms f ORDER BY f.id DESC`).map((f) => Object.assign(f, { active_plan: planOf(f).key })),
@@ -1197,7 +1214,11 @@ route('PUT', '/api/owner/firms/:id', ({ params, body }) => {
 }, { owner: true });
 route('PUT', '/api/owner/settings', ({ body }) => {
   if (str(body.ganap_secret, 200)) run('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', 'ganap_secret', str(body.ganap_secret, 200));
-  for (const k of ['gcash_number', 'gcash_name', 'pay_note', 'ganap_url', 'legal_name', 'legal_address', 'legal_email', 'legal_dpo']) if (body[k] !== undefined) run('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', k, str(body[k], 300));
+  if (body.ganap_project !== undefined) {
+    body.ganap_project = String(body.ganap_project).trim().toLowerCase();
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(body.ganap_project)) bad('The Ganap project UUID looks like 67007607-3a11-40e9-86e3-c20a437d3ef0 (on the project page in Ganap)');
+  }
+  for (const k of ['gcash_number', 'gcash_name', 'pay_note', 'ganap_project', 'legal_name', 'legal_address', 'legal_email', 'legal_dpo']) if (body[k] !== undefined) run('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', k, str(body[k], 300));
 }, { owner: true });
 
 /* ---------- Pro: CSV import of sales and purchases ---------- */
@@ -1336,7 +1357,76 @@ route('DELETE', '/api/c/:cid/recon/:id', ({ client, firm, params }) => tx(() => 
 /* ---------- Ganap (ganap.net) online payments: a signed webhook activates the plan automatically ---------- */
 db.exec('CREATE TABLE IF NOT EXISTS ganap_events(ref TEXT PRIMARY KEY, amount INTEGER NOT NULL, email TEXT, name TEXT, status TEXT NOT NULL, firm_id INTEGER, detail TEXT, created_at TEXT NOT NULL)');
 const ganapSecret = () => process.env.KWENTAKO_GANAP_SECRET || setting('ganap_secret');
-const ganapUrl = () => setting('ganap_url', 'https://ganap.net/p/kwentako');
+// The "KwentaKo" webhook project in the operator's Ganap account. Not a secret: it travels in every checkout.
+const ganapProject = () => String(process.env.KWENTAKO_GANAP_PROJECT || setting('ganap_project', '67007607-3a11-40e9-86e3-c20a437d3ef0')).trim();
+const ganapReady = () => !!(ganapSecret() && ganapProject());
+const ganapApi = () => String(process.env.KWENTAKO_GANAP_API || 'https://convex-top-api.ganap.net').replace(/\/+$/, ''); // changed only by the tests
+db.exec("CREATE TABLE IF NOT EXISTS ganap_checkouts(id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE, firm_id INTEGER NOT NULL REFERENCES firms(id) ON DELETE CASCADE, plan TEXT NOT NULL, months INTEGER NOT NULL, amount INTEGER NOT NULL, ref TEXT, url TEXT, status TEXT NOT NULL DEFAULT 'open', created_at TEXT NOT NULL)");
+// A signed call to Ganap's API: the exact bytes that are signed are the bytes that are sent.
+async function ganapCall(pathname, payload) {
+  const raw = JSON.stringify(payload), sig = crypto.createHmac('sha256', ganapSecret()).update(raw).digest('hex');
+  let res, data;
+  try {
+    res = await fetch(ganapApi() + pathname, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Ganap-Signature': sig }, body: raw, signal: AbortSignal.timeout(15000) });
+    data = await res.json().catch(() => ({}));
+  } catch (e) { console.error('ganap', pathname, e.message); throw new HttpError(502, 'Ganap could not be reached. Please try again in a minute.'); }
+  if (!res.ok) {
+    console.error('ganap', pathname, res.status, JSON.stringify(data).slice(0, 300));
+    const why = data && typeof data.error === 'string' ? ': ' + data.error.slice(0, 120) : data && typeof data.message === 'string' ? ': ' + data.message.slice(0, 120) : '';
+    throw new HttpError(502, `Ganap did not accept the payment request (${res.status}${why}).`);
+  }
+  return data || {};
+}
+// A payment of a checkout KwentaKo itself started: the firm, plan and term are known, so it activates exactly that (a switch keeps
+// the value of unused days, as with GCash). Runs once per checkout, whether the webhook or a status check reports the payment first.
+function settleCheckout(co, ref, amountC, email, name) {
+  if (co.status === 'paid') return 'duplicate';
+  const ok = amountC === co.amount, plan = PLANS[co.plan];
+  const detail = ok ? `${plan.name}, ${co.months} month(s), paid online` : `Paid ₱${amountC / 100}, but the checkout was for ₱${co.amount / 100} (${plan.name}, ${co.months} month(s))`;
+  run('INSERT INTO ganap_events(ref,amount,email,name,status,firm_id,detail,created_at) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(ref) DO UPDATE SET status=excluded.status, firm_id=excluded.firm_id, detail=excluded.detail',
+    ref, amountC, email || '', name || '', ok ? 'activated' : 'unmatched', co.firm_id, detail, now());
+  if (!ok) return 'unmatched';
+  run("UPDATE ganap_checkouts SET status='paid', ref=? WHERE id=?", ref, co.id);
+  run("INSERT INTO billing(id,firm_id,plan,months,amount,ref_no,status,note,created_at,decided_at) VALUES(?,?,?,?,?,?,'approved','Ganap (online)',?,?)", nextId('billing'), co.firm_id, co.plan, co.months, amountC, ref, now(), now());
+  activate(co.firm_id, co.plan, co.months);
+  auditFirm(co.firm_id, `Payment received online through Ganap (ref ${ref}): ${plan.name}, ${co.months} month(s)`);
+  return 'activated';
+}
+route('POST', '/api/billing/ganap', async ({ firm, user, body, req }) => {
+  if (!ganapReady()) bad('Online payment is not set up yet. Please pay by GCash transfer.');
+  throttle('ganapco:' + firm.id, 10);
+  const plan = PLANS[body.plan], months = Number(body.months);
+  if (!plan || !plan.price || !TERMS[months]) bad('Choose a paid plan and a billing term');
+  const amount = plan.price * TERMS[months] * 100;
+  // the same choice made again within 45 minutes goes back to the same Ganap page instead of starting a second payment
+  const open = get("SELECT url FROM ganap_checkouts WHERE firm_id=? AND plan=? AND months=? AND status='open' AND url IS NOT NULL AND created_at>? ORDER BY id DESC LIMIT 1", firm.id, body.plan, months, new Date(Date.now() - 45 * 60000).toISOString());
+  if (open) return { url: open.url };
+  const id = nextId('ganap_checkouts'), key = `kk-${id}-${crypto.randomBytes(4).toString('hex')}`;
+  run('INSERT INTO ganap_checkouts(id,key,firm_id,plan,months,amount,created_at) VALUES(?,?,?,?,?,?,?)', id, key, firm.id, body.plan, months, amount, now());
+  const host = String(req.headers.host || '').replace(/[^a-z0-9.:-]/gi, '');
+  const r = await ganapCall('/v1/checkout', { projectUuid: ganapProject(), amount: amount / 100, idempotencyKey: key, customerName: user.name, customerEmail: user.email,
+    externalReference: key, metadata: { firm_id: firm.id, plan: body.plan, months }, returnUrl: host ? `${isPublic(req) ? 'https' : 'http'}://${host}/#/billing` : undefined });
+  const ref = str(r.referenceNumber, 80), given = str(r.redirectUrl, 1000);
+  // in Ganap's test mode the answer is "GANAP-TEST-DO-NOT-PAY:<ref>" and the payment is simulated on Ganap's own pay page
+  const url = /^https:\/\//i.test(given) ? given : ref ? 'https://ganap.net/pay/' + encodeURIComponent(ref) : '';
+  if (!url) { console.error('ganap checkout answer without a link:', JSON.stringify(r).slice(0, 300)); throw new HttpError(502, 'Ganap did not send a payment link. Please try again.'); }
+  run('UPDATE ganap_checkouts SET ref=?, url=? WHERE id=?', ref || null, url, id);
+  return { url };
+}, { admin: true });
+// Back from Ganap's page: ask Ganap directly, so the plan activates even if the webhook is late or never arrives.
+route('POST', '/api/billing/ganap/check', async ({ firm, flags }) => {
+  flags.noAudit = true; // a look-up; a payment it finds writes its own log line
+  if (!ganapReady()) return { status: 'off' };
+  throttle('ganapchk:' + firm.id, 20);
+  const co = get('SELECT * FROM ganap_checkouts WHERE firm_id=? AND ref IS NOT NULL ORDER BY id DESC LIMIT 1', firm.id);
+  if (!co) return { status: 'none' };
+  if (co.status === 'paid') return { status: 'paid' };
+  const r = await ganapCall('/v1/transactions/status', { projectUuid: ganapProject(), referenceNumber: co.ref });
+  if (r.paid !== true || String(r.status) !== 'paid' || (r.externalReference && r.externalReference !== co.key)) return { status: str(String(r.status || 'pending'), 20) };
+  const cust = r.customer && typeof r.customer === 'object' ? r.customer : {};
+  const out = tx(() => settleCheckout(get('SELECT * FROM ganap_checkouts WHERE id=?', co.id), co.ref, Math.round(Number(r.amount) * 100) || 0, str(cust.email, 120).toLowerCase(), str(cust.name, 120)));
+  return { status: out === 'unmatched' ? 'unmatched' : 'paid' };
+});
 // which plan and term an amount buys (499 -> Pro 1 month, 4990 -> Pro 12 months, 1299 -> Firm 1 month, ...)
 function ganapOffer(amountC) {
   for (const [key, p] of Object.entries(PLANS)) if (p.price) for (const [m, c] of Object.entries(TERMS)) if (p.price * c * 100 === amountC) return { plan: key, months: Number(m) };
@@ -1364,6 +1454,13 @@ route('POST', '/api/ganap/webhook', ({ req, body }) => {
     const prev = get('SELECT status FROM ganap_events WHERE ref=?', ref);
     if (prev && prev.status !== 'ignored' && prev.status !== 'ignored-dismissed') return { duplicate: true }; // Ganap delivers at least once
     if (prev) run('DELETE FROM ganap_events WHERE ref=?', ref);         // an earlier "pending" notice of this payment makes way for the paid one
+    // a checkout KwentaKo started: Ganap echoes its key back as externalReference
+    const co = get('SELECT * FROM ganap_checkouts WHERE key=?', str(body.externalReference, 80)) || get('SELECT * FROM ganap_checkouts WHERE ref=?', ref);
+    if (co) {
+      if (body.currency && body.currency !== 'PHP') bad('Only PHP payments are expected');
+      const out = settleCheckout(co, ref, amountC, email, name);
+      return out === 'duplicate' ? { duplicate: true } : { status: out };
+    }
     const offer = !body.currency || body.currency === 'PHP' ? ganapOffer(amountC) : null;
     const m = /^kk-([0-9]+)$/.exec(String(body.externalReference || ''));
     let firm = Number(meta.firm_id) || m ? get('SELECT * FROM firms WHERE id=?', Number(meta.firm_id) || Number(m[1])) : null;
@@ -1408,7 +1505,7 @@ const AUDIT = [
   ['POST', /^c\/\d+\/accounts$/, 'Added an account'], ['PUT', /^c\/\d+\/accounts\/(\d+)$/, 'Edited account #$1'], ['POST', /^c\/\d+\/contacts$/, 'Added a contact'], ['PUT', /^c\/\d+\/contacts\/(\d+)$/, 'Edited contact #$1'], ['DELETE', /^c\/\d+\/contacts\/(\d+)$/, 'Deleted contact #$1'],
   ['POST', /^clients$/, 'Added a client'], ['PUT', /^c\/\d+$/, 'Edited the client profile'], ['POST', /^demo$/, 'Loaded the sample client'],
   ['POST', /^users$/, 'Added a team member'], ['DELETE', /^users\/(\d+)$/, 'Removed team member #$1'], ['POST', /^users\/(\d+)\/password$/, 'Reset the password of user #$1'], ['POST', /^password$/, 'Changed own password'],
-  ['POST', /^billing\/pay$/, 'Submitted a plan payment'], ['POST', /^owner\/payments\/(\d+)$/, 'Decided plan payment #$1'], ['PUT', /^owner\/firms\/(\d+)$/, 'Set the plan of firm #$1'],
+  ['POST', /^billing\/pay$/, 'Submitted a plan payment'], ['POST', /^billing\/ganap$/, 'Started an online payment through Ganap'],['POST', /^owner\/payments\/(\d+)$/, 'Decided plan payment #$1'], ['PUT', /^owner\/firms\/(\d+)$/, 'Set the plan of firm #$1'],
   ['POST', /^owner\/firms\/(\d+)\/reset-password$/, 'Reset the admin password of firm #$1'], ['PUT', /^owner\/settings$/, 'Changed platform settings'], ['POST', /^owner\/ganap\/.+$/, 'Matched or dismissed a Ganap payment'],
 ];
 if (!all('PRAGMA table_info(audit)').some((c) => c.name === 'client_name')) db.exec('ALTER TABLE audit ADD COLUMN client_name TEXT');

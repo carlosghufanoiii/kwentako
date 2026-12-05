@@ -24,3 +24,7 @@ services:
         value: Asia/Manila
       - key: KWENTAKO_OWNER_EMAIL # the email YOU will register with; only that account becomes the platform owner
         sync: false
+      - key: KWENTAKO_TURNSTILE_SITEKEY # Cloudflare Turnstile "I am human" check on sign-up and sign-in (optional; both keys needed)
+        sync: false
+      - key: KWENTAKO_TURNSTILE_SECRET
+        sync: false

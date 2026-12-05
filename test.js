@@ -17,6 +17,27 @@ const ok = async (...a) => { const r = await call(...a); assert.equal(r.status, 
 let n = 0; const t = (name) => console.log(`ok ${++n} - ${name}`);
 
 // Runs in a child process started with KWENTAKO_OWNER_EMAIL and KWENTAKO_IP_HEADER set (see the last test group).
+// Runs in a child process started with Turnstile keys and a stand-in for Cloudflare's check (see the last test group).
+async function captchaCheck() {
+  const post = async (url, body) => { const r = await fetch(base + url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); return { status: r.status, data: await r.json() }; };
+  assert.equal((await (await fetch(base + '/api/captcha')).json()).site_key, 'site-test');
+  const reg = (email, captcha) => post('/api/register', { firm: 'F ' + email, name: 'N', email, password: 'password1234', agree: true, captcha });
+  const none = await reg('cap@test.ph');
+  assert.equal(none.status, 400); assert.match(none.data.error, /I am human/);
+  assert.equal((await reg('cap@test.ph', 'bad-token')).status, 400);
+  assert.equal((await reg('cap@test.ph', 'good-token')).status, 200);
+  const again = await reg('cap@test.ph');
+  assert.match(again.data.error, /I am human/);                         // no "already registered" answer without the check
+  assert.equal((await post('/api/login', { email: 'cap@test.ph', password: 'password1234' })).status, 400);
+  assert.equal((await post('/api/login', { email: 'cap@test.ph', password: 'wrong-password', captcha: 'good-token' })).status, 401);
+  assert.equal((await post('/api/login', { email: 'cap@test.ph', password: 'password1234', captcha: 'good-token' })).status, 200);
+  const errs = []; const ce = console.error; console.error = (...a) => errs.push(a.join(' '));
+  const out = await post('/api/login', { email: 'cap@test.ph', password: 'password1234', captcha: 'outage' }); // Cloudflare cannot be reached
+  console.error = ce;
+  assert.equal(out.status, 200); assert.ok(errs.some((e) => e.includes('human check unreachable')));
+  console.log('captcha-check ok');
+  server.close(); db.close(); fs.rmSync(dir, { recursive: true, force: true });
+}
 async function envCheck() {
   await new Promise((r) => publicServer.listen(0, '127.0.0.1', r));
   const pub = 'http://127.0.0.1:' + publicServer.address().port;
@@ -43,6 +64,7 @@ async function envCheck() {
   await new Promise((r) => server.listen(0, r));
   base = 'http://127.0.0.1:' + server.address().port;
   if (process.argv[2] === 'env-check') return envCheck();
+  if (process.argv[2] === 'captcha-check') return captchaCheck();
 
   // --- tax engine ---
   assert.equal(Tax.graduated(250000), 0);
@@ -260,7 +282,7 @@ async function envCheck() {
   assert.equal((await hook(paid('REF0', 'ben@test.ph'))).status, 503);            // no secret yet
   assert.equal((await ok('GET', '/api/billing')).ganap, null);                    // online button hidden until connected
   await ok('PUT', '/api/owner/settings', { ganap_secret: 'whsec_test' });
-  assert.equal((await ok('GET', '/api/billing')).ganap.url, 'https://ganap.net/p/kwentako');
+  assert.equal((await ok('GET', '/api/billing')).ganap.online, true);
   assert.equal((await hook(paid('REF1', 'ben@test.ph'), 'wrong-secret')).status, 401);
   assert.equal((await hook(paid('REF1', 'ben@test.ph'), 'whsec_test', true)).status, 401); // body changed after signing
   const benFirm = async () => (await ok('GET', '/api/owner')).firms.find((f) => f.email === 'ben@test.ph');
@@ -632,8 +654,92 @@ async function envCheck() {
   db.prepare("DELETE FROM audit WHERE firm_id<>0 AND at < (SELECT created_at FROM firms f WHERE f.id=audit.firm_id)").run(); // what start-up runs once
   assert.equal((await logOf(lf.c)).some((a) => a.startsWith('POST firm/delete')), false);
   assert.ok(require('node:fs').readFileSync(path.join(__dirname, 'server.js'), 'utf8').includes("setting('mig_audit_age')"));
-  publicServer.close();
   t('second audit round: device cookies, session cap, IPv6 limits, payment ids, past-year deadlines, old tax names, cut-off requests, old log lines');
+
+  // "I am human" check: off without keys; with keys, sign-up and sign-in need a token that Cloudflare accepts
+  assert.equal((await ok('GET', '/api/captcha')).site_key, '');
+  const seen = [];
+  const fakeCf = require('node:http').createServer((req, res) => {
+    let b = ''; req.on('data', (c) => (b += c)); req.on('end', () => {
+      const f = new URLSearchParams(b); seen.push(f.get('remoteip'));
+      if (f.get('response') === 'outage') return res.destroy();
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ success: f.get('secret') === 'secret-test' && f.get('response') === 'good-token' }));
+    });
+  });
+  await new Promise((r) => fakeCf.listen(0, '127.0.0.1', r));
+  const capRun = await new Promise((resolve) => {
+    const ch = require('node:child_process').spawn(process.execPath, [__filename, 'captcha-check'], { env: Object.assign({}, process.env, { KWENTAKO_TURNSTILE_SITEKEY: 'site-test', KWENTAKO_TURNSTILE_SECRET: 'secret-test', KWENTAKO_TURNSTILE_VERIFY_URL: `http://127.0.0.1:${fakeCf.address().port}/siteverify` }) });
+    let o = ''; ch.stdout.on('data', (d) => (o += d)); ch.stderr.on('data', (d) => (o += d)); ch.on('close', (code) => resolve({ code, o }));
+  });
+  fakeCf.close();
+  assert.equal(capRun.code, 0, capRun.o); assert.match(capRun.o, /captcha-check ok/);
+  assert.ok(seen.length >= 5 && seen.every(Boolean));                    // Cloudflare is told the visitor's address
+  t('"I am human" check on sign-up and sign-in (Cloudflare Turnstile), off unless both keys are set');
+
+  // Ganap online checkout: KwentaKo starts the payment; the webhook or a status check activates exactly that plan, once
+  const gReq = []; let gStatus = { status: 'pending', paid: false }, lastKey = '';
+  const fakeGanap = require('node:http').createServer((req, res) => {
+    let raw = ''; req.on('data', (c) => (raw += c)); req.on('end', () => {
+      const sigOk = req.headers['x-ganap-signature'] === crypto.createHmac('sha256', 'whsec_test').update(raw).digest('hex'), b = JSON.parse(raw);
+      gReq.push({ path: req.url, sigOk, b });
+      res.writeHead(sigOk ? 200 : 401, { 'Content-Type': 'application/json' });
+      if (!sigOk) return res.end('{"error":"unauthorized"}');
+      if (req.url === '/v1/checkout') { lastKey = b.idempotencyKey; return res.end(JSON.stringify({ referenceNumber: 'GREF' + gReq.length, redirectUrl: 'https://ganap.net/pay/GREF' + gReq.length })); }
+      res.end(JSON.stringify(Object.assign({ referenceNumber: b.referenceNumber, externalReference: lastKey, currency: 'PHP', customer: { name: 'Payer', email: 'payer@else.ph' } }, gStatus)));
+    });
+  });
+  await new Promise((r) => fakeGanap.listen(0, '127.0.0.1', r));
+  process.env.KWENTAKO_GANAP_API = 'http://127.0.0.1:' + fakeGanap.address().port;
+  const g1 = await firmOf('Online Payer'), g1id = (await firmRow(g1.email)).id;
+  const co1 = await OK('POST', '/api/billing/ganap', { plan: 'pro', months: 12 }, g1.c);
+  assert.equal(co1.url, 'https://ganap.net/pay/GREF1');
+  const sent = gReq[0].b;
+  assert.ok(gReq[0].sigOk); assert.equal(sent.projectUuid, '67007607-3a11-40e9-86e3-c20a437d3ef0'); assert.equal(sent.amount, 4990);
+  assert.equal(sent.customerEmail, g1.email); assert.equal(sent.externalReference, sent.idempotencyKey); assert.equal(sent.metadata.firm_id, g1id); assert.match(sent.returnUrl, /\/#\/billing$/);
+  assert.equal((await OK('POST', '/api/billing/ganap', { plan: 'pro', months: 12 }, g1.c)).url, co1.url); // the same choice again: same page, no second payment
+  assert.equal(gReq.length, 1);
+  assert.equal((await OK('POST', '/api/billing/ganap/check', {}, g1.c)).status, 'pending');
+  assert.equal((await firmRow(g1.email)).active_plan, 'free');
+  const viaHook = { event: 'transaction.paid', referenceNumber: 'GREF1', externalReference: sent.idempotencyKey, amount: 4990, currency: 'PHP', status: 'paid', customer: { name: 'Someone', email: 'typed-another@mail.ph' }, metadata: sent.metadata, timestamp: new Date().toISOString() };
+  assert.equal((await hook(viaHook)).data.status, 'activated');                     // matched by the checkout, not by the email typed on Ganap
+  const g1row = await firmRow(g1.email);
+  assert.equal(g1row.active_plan, 'pro'); assert.ok(daysTo(g1row.plan_expires) > 360 && daysTo(g1row.plan_expires) < 370, g1row.plan_expires);
+  assert.equal((await hook(viaHook)).data.duplicate, true);
+  assert.equal((await firmRow(g1.email)).plan_expires, g1row.plan_expires);
+  assert.equal((await OK('POST', '/api/billing/ganap/check', {}, g1.c)).status, 'paid');
+  assert.equal(gReq.length, 2);                                                     // the status question was asked once, before the payment
+  assert.ok((await OK('GET', '/api/billing', null, g1.c)).payments.some((p) => p.note === 'Ganap (online)' && p.status === 'approved'));
+  assert.ok((await logOf(g1.c)).some((a) => a.startsWith('Payment received online through Ganap (ref GREF1)')));
+  // the webhook never arrives: coming back from Ganap's page, a status check activates the plan; the late webhook changes nothing
+  const g2 = await firmOf('Late Hook Firm');
+  const co2 = await OK('POST', '/api/billing/ganap', { plan: 'firm', months: 1 }, g2.c), key2 = lastKey, ref2 = co2.url.split('/').pop();
+  gStatus = { status: 'paid', paid: true, amount: 1299 };
+  assert.equal((await OK('POST', '/api/billing/ganap/check', {}, g2.c)).status, 'paid');
+  const g2row = await firmRow(g2.email);
+  assert.equal(g2row.active_plan, 'firm');
+  assert.equal((await hook(Object.assign({}, viaHook, { referenceNumber: ref2, externalReference: key2, amount: 1299 }))).data.duplicate, true);
+  assert.equal((await firmRow(g2.email)).plan_expires, g2row.plan_expires);
+  // a payment that is not the checkout's price activates nothing and waits for the owner
+  const g3 = await firmOf('Short Payer');
+  const co3 = await OK('POST', '/api/billing/ganap', { plan: 'pro', months: 1 }, g3.c);
+  assert.equal((await hook(Object.assign({}, viaHook, { referenceNumber: co3.url.split('/').pop(), externalReference: lastKey, amount: 1 }))).data.status, 'unmatched');
+  assert.equal((await firmRow(g3.email)).active_plan, 'free');
+  assert.ok((await OK('GET', '/api/owner', null, own)).ganap.events.some((e) => /checkout was for ₱499/.test(e.detail)));
+  // settings and failures
+  assert.equal((await H('PUT', '/api/owner/settings', { ganap_project: 'not-a-uuid' }, own)).status, 400);
+  await OK('PUT', '/api/owner/settings', { ganap_project: ' 11111111-2222-3333-4444-555555555555 ' }, own);
+  await OK('POST', '/api/billing/ganap', { plan: 'pro', months: 3 }, g3.c);
+  assert.equal(gReq[gReq.length - 1].b.projectUuid, '11111111-2222-3333-4444-555555555555');
+  await OK('PUT', '/api/owner/settings', { ganap_project: '67007607-3a11-40e9-86e3-c20a437d3ef0' }, own);
+  assert.equal((await H('POST', '/api/billing/ganap', { plan: 'free', months: 1 }, g3.c)).status, 400);
+  fakeGanap.close();
+  process.env.KWENTAKO_GANAP_API = 'http://127.0.0.1:9';                            // Ganap cannot be reached
+  const down = await H('POST', '/api/billing/ganap', { plan: 'firm', months: 12 }, g3.c);
+  assert.equal(down.status, 502); assert.match(down.data.error, /could not be reached/);
+  delete process.env.KWENTAKO_GANAP_API;
+  publicServer.close();
+  t('Ganap online checkout: signed request, one payment per choice, webhook or status check activates exactly once, price checked');
 
   console.log(`\nAll ${n} test groups passed.`);
   server.close(); db.close();

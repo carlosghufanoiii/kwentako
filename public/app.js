@@ -115,10 +115,26 @@ function setAuthMode(m) {
 }
 QA('[data-auth]').forEach((b) => (b.onclick = () => { setAuthMode(b.dataset.auth); Q('#authForm input:not([hidden])').focus(); Q('#authForm').scrollIntoView({ behavior: 'smooth', block: 'center' }); }));
 Q('#authSwitch').onclick = (e) => { e.preventDefault(); setAuthMode(authMode === 'register' ? 'login' : 'register'); };
+// "I am human" check (Cloudflare Turnstile): shown only when the server has it switched on
+let captchaId = null;
+async function setupCaptcha() {
+  let site = ''; try { site = (await api('GET', '/api/captcha')).site_key; } catch { /* older server: no check */ }
+  if (!site) return;
+  const box = Q('#captchaBox'); box.hidden = false;
+  try {
+    if (!window.turnstile) await new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit'; s.async = true; s.onload = ok; s.onerror = no; document.head.appendChild(s); });
+    captchaId = window.turnstile.render(box, { sitekey: site, theme: document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light' });
+  } catch { box.textContent = 'The "I am human" check could not load. Check your internet connection, then reload the page.'; captchaId = -1; }
+}
 Q('#authForm').onsubmit = async (e) => {
   e.preventDefault();
   const v = Object.fromEntries(new FormData(e.target));
-  try { await api('POST', authMode === 'register' ? '/api/register' : '/api/login', v); location.hash = '#/dashboard'; await boot(); } catch (err) { Q('#authErr').textContent = err.message; }
+  if (captchaId !== null) {
+    v.captcha = captchaId === -1 ? '' : window.turnstile.getResponse(captchaId) || '';
+    if (!v.captcha) { Q('#authErr').textContent = 'Please complete the "I am human" check first.'; return; }
+  }
+  try { await api('POST', authMode === 'register' ? '/api/register' : '/api/login', v); location.hash = '#/dashboard'; await boot(); }
+  catch (err) { Q('#authErr').textContent = err.message; if (captchaId !== null && captchaId !== -1) window.turnstile.reset(captchaId); } // each check works once
 };
 
 /* ---------- shell ---------- */
@@ -186,6 +202,7 @@ async function boot() {
   try { await refreshMe(); } catch { S.me = null; }
   Q('#landing').hidden = !!S.me; Q('#app').hidden = !S.me;
   if (S.me) return render();
+  if (!setupCaptcha.started) { setupCaptcha.started = true; setupCaptcha(); }
   // signed out in the middle of work: show the sign-in form, not the sign-up form
   setAuthMode(expired ? 'login' : 'register');
   if (expired) Q('#authErr').textContent = 'Your session has ended. Please sign in again.';
@@ -927,6 +944,16 @@ function bindTeamExtras(users) {
 
 /* ---------- billing, team, owner ---------- */
 VIEWS.billing = async () => {
+  // back from Ganap's payment page: ask whether the payment went through (the webhook may not have arrived yet)
+  let back = false; try { back = sessionStorage.kk_ganap === '1'; delete sessionStorage.kk_ganap; } catch { /* private mode */ }
+  if (back) {
+    try {
+      const st = (await api('POST', '/api/billing/ganap/check', {})).status;
+      if (st === 'paid') { await refreshMe(); toast('Payment received. Your plan is active.'); }
+      else if (st === 'unmatched') toast('Payment received, but the amount differs from the plan price. We will check it and activate your plan.');
+      else if (st !== 'none' && st !== 'off') toast('Your payment is not confirmed yet. If you paid, your plan activates as soon as Ganap confirms it.');
+    } catch (err) { toast(err.message); }
+  }
   const b = await api('GET', '/api/billing'), me = S.me, pending = b.payments.find((p) => p.status === 'pending');
   const feat = { free: ['3 clients', '1 user', '30 transactions / month', 'All BIR calculators', 'Books, statements, tax summaries'], pro: ['10 clients', '3 users', 'Unlimited transactions', '2307 certificates', 'SLSP and CSV exports', 'CSV import of sales and expenses', 'Bank reconciliation'], firm: ['Unlimited clients', '15 users', 'Unlimited transactions', 'Everything in Pro', 'Pay yearly, get 2 months free'] };
   page('Plan & Billing', '', `<div class="info">Current plan: <b>${esc(me.firm.plan_name)}</b>${me.firm.plan_expires ? ` · active until ${esc(me.firm.plan_expires)}` : ''} · ${me.usage.clients} client(s), ${me.usage.users} user(s), ${me.usage.tx} transaction(s) this month</div>
@@ -943,13 +970,19 @@ VIEWS.billing = async () => {
       { k: 'ref_no', label: 'GCash reference number', req: true, full: true, hint: 'Send the amount through GCash first, then enter the reference number from the receipt.' }],
       onSubmit: async (v) => { await api('POST', '/api/billing/pay', { plan: k, months: Number(v.months), ref_no: v.ref_no }); render(); toast('Payment submitted for confirmation'); } });
     if (me.firm.plan !== 'free' && me.firm.plan !== k) Q('.grid', form).insertAdjacentHTML('beforebegin', `<div class="note">You are on <b>${esc(me.firm.plan_name)}</b> until ${esc(me.firm.plan_expires)}. The switch to ${esc(p.name)} happens when your payment is confirmed. The days you have not used are not lost: they are carried over at their value.${k === 'pro' ? ' The Pro limits (10 clients, 3 users) apply from then.' : ''}</div>`);
-    // online payment through Ganap: the page charges the Pro monthly price and the plan activates by webhook
-    // automatic activation only where nothing else is paid for; a firm on another paid plan pays by GCash and the owner confirms
-    if (b.ganap && k === 'pro' && (me.firm.plan === 'free' || me.firm.plan === 'pro')) Q('.grid', form).insertAdjacentHTML('beforebegin', `<div class="info"><b>Pay online: GCash, Maya or any QR Ph bank app.</b> ₱${b.ganap.amount.toLocaleString()} for 1 month.<br>
-      Use the email <b>${esc(me.user.email)}</b> on the payment page so Pro activates automatically, usually within a minute. Paid with another email? The payment is not lost: it is matched to your account by hand.
-      <div style="margin-top:10px"><a class="btn" href="${esc(b.ganap.url)}" target="_blank" rel="noopener">Pay ₱${b.ganap.amount.toLocaleString()} online</a></div></div>
-      <p class="muted" style="margin:12px 0 6px">Or pay by GCash transfer and enter the reference number:</p>`);
-    Q('.grid', form).insertAdjacentHTML('beforebegin', b.gcash.number ? `<div class="info">Send payment via GCash to <b>${esc(b.gcash.number)}</b> (${esc(b.gcash.name)}).${b.gcash.note ? '<br>' + esc(b.gcash.note) : ''}</div>` : `<div class="note">Payment details are not set up yet. Please contact support.</div>`);
+    // online payment through Ganap: KwentaKo starts a checkout for exactly this plan and term; the plan activates when Ganap confirms
+    if (b.ganap) {
+      const sel = Q('[name=months]', form), price = () => p.price * b.terms[sel.value];
+      Q('.grid', form).insertAdjacentHTML('afterend', `<div class="info" style="margin-top:12px"><b>Or pay online now</b> with GCash, Maya or any QR Ph bank app, for the term chosen above. No reference number needed: your plan activates as soon as Ganap confirms the payment.
+        <div style="margin-top:10px"><button type="button" class="btn" id="gnPay">Pay ₱<span id="gnAmt">${price().toLocaleString()}</span> online</button></div></div>`);
+      sel.addEventListener('change', () => (Q('#gnAmt').textContent = price().toLocaleString()));
+      Q('#gnPay').onclick = async () => {
+        const btn = Q('#gnPay'); if (btn.disabled) return; btn.disabled = true;
+        try { const r = await api('POST', '/api/billing/ganap', { plan: k, months: Number(sel.value) }); try { sessionStorage.kk_ganap = '1'; } catch { /* private mode */ } location.href = r.url; }
+        catch (err) { toast(err.message); btn.disabled = false; }
+      };
+    }
+    Q('.grid', form).insertAdjacentHTML('beforebegin', b.gcash.number ? `<div class="info">Send payment via GCash to <b>${esc(b.gcash.number)}</b> (${esc(b.gcash.name)}).${b.gcash.note ? '<br>' + esc(b.gcash.note) : ''}</div>` : b.ganap ? `<div class="info">Pay online with the button below. GCash transfer details are not set up.</div>` : `<div class="note">Payment details are not set up yet. Please contact support.</div>`);
   }));
 };
 VIEWS.team = async () => {
@@ -974,8 +1007,8 @@ VIEWS.owner = async () => {
     <div class="card" style="margin-bottom:16px"><h3>GCash payment details shown to customers</h3><form id="gs" class="grid"><label>GCash number<input name="gcash_number" value="${esc(o.settings.gcash_number)}"></label><label>Account name<input name="gcash_name" value="${esc(o.settings.gcash_name)}"></label>
       <label class="full">Extra instructions<input name="pay_note" value="${esc(o.settings.pay_note)}"></label><div><button class="btn">Save</button></div></form></div>
     <div class="card" style="margin-bottom:16px"><h3>Ganap online payments <span class="pill ${o.ganap.secret_set ? '' : 'amber'}">${o.ganap.secret_set ? 'webhook secret set' : 'not connected'}</span></h3>
-      <p class="muted" style="margin:6px 0 12px">When a customer pays on your Ganap page with the same email as their KwentaKo account, the plan activates automatically. In Ganap, set the callback (webhook) URL to <b>${esc(location.origin)}/api/ganap/webhook</b> and paste the secret key here. The URL must be public HTTPS; it does not work while KwentaKo runs on localhost.</p>
-      <form id="gn" class="grid"><label>Payment page link<input name="ganap_url" value="${esc(o.settings.ganap_url)}"></label><label>Webhook secret key<input name="ganap_secret" type="password" autocomplete="off" placeholder="${o.ganap.secret_set ? 'saved — leave blank to keep' : 'paste from Ganap'}"></label><div><button class="btn">Save</button></div></form>
+      <p class="muted" style="margin:6px 0 12px">Customers pay online from Plan &amp; Billing (GCash, Maya, QR Ph and more) and the plan activates as soon as Ganap confirms the payment. In your Ganap <b>webhook</b> project, set the Endpoint URL to <b>${esc(location.origin)}/api/ganap/webhook</b>, then paste the project UUID and the secret key here. The URL must be public HTTPS; it does not work while KwentaKo runs on localhost.</p>
+      <form id="gn" class="grid"><label>Project UUID<input name="ganap_project" value="${esc(o.settings.ganap_project)}" autocomplete="off"></label><label>Secret key<input name="ganap_secret" type="password" autocomplete="off" placeholder="${o.ganap.secret_set ? 'saved — leave blank to keep' : 'paste from Ganap'}"></label><div><button class="btn">Save</button></div></form>
       ${o.ganap.events.length ? `<h3 style="margin-top:16px">Ganap notices waiting for your decision</h3><p class="muted" style="margin:4px 0 10px">Nothing was activated for these. Check each one in your Ganap account, then match it to a firm or dismiss it.</p>` + table([{ t: 'Date', f: (e) => esc(e.created_at.slice(0, 10)) }, { t: 'Ganap ref', f: (e) => esc(e.ref) }, { t: 'Payer', f: (e) => `${esc(e.name || '-')}<div class="muted">${esc(e.email || '')}</div>` }, { t: 'Amount', n: 1, f: (e) => peso(e.amount) }, { t: 'Why', f: (e) => (e.status === 'ignored' ? '<span class="pill amber">not marked paid</span> ' : '') + esc(e.detail) },
         { t: '', f: (e) => `<button class="btn small" data-gm="${esc(e.ref)}">Match</button> <button class="btn ghost small" data-gd="${esc(e.ref)}">Dismiss</button>` }], o.ganap.events) : ''}</div>
     <div class="card" style="margin-bottom:16px"><h3>Operator details shown on the Terms and Privacy pages</h3><p class="muted" style="margin:6px 0 12px">The Data Privacy Act expects customers to know who holds their data and how to reach you. Leave nothing blank before you go live.</p>
