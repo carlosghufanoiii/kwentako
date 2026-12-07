@@ -729,8 +729,10 @@ async function envCheck() {
   // settings and failures
   assert.equal((await H('PUT', '/api/owner/settings', { ganap_project: 'not-a-uuid' }, own)).status, 400);
   await OK('PUT', '/api/owner/settings', { ganap_project: ' 11111111-2222-3333-4444-555555555555 ' }, own);
-  await OK('POST', '/api/billing/ganap', { plan: 'pro', months: 3 }, g3.c);
+  await OK('POST', '/api/billing/ganap', { plan: 'pro', months: 3, name: '  Juan Dela Cruz ' }, g3.c);
   assert.equal(gReq[gReq.length - 1].b.projectUuid, '11111111-2222-3333-4444-555555555555');
+  assert.equal(gReq[gReq.length - 1].b.customerName, 'Juan Dela Cruz');               // the name typed on the subscribe form
+  assert.equal(gReq[0].b.customerName, 'Online Payer Admin');                       // left out: the account's own name
   await OK('PUT', '/api/owner/settings', { ganap_project: '36a183d7-8889-4bc9-8491-4b660f5e54bc' }, own);
   assert.equal((await H('POST', '/api/billing/ganap', { plan: 'free', months: 1 }, g3.c)).status, 400);
   fakeGanap.close();
@@ -738,8 +740,51 @@ async function envCheck() {
   const down = await H('POST', '/api/billing/ganap', { plan: 'firm', months: 12 }, g3.c);
   assert.equal(down.status, 502); assert.match(down.data.error, /could not be reached/);
   delete process.env.KWENTAKO_GANAP_API;
-  publicServer.close();
   t('Ganap online checkout: signed request, one payment per choice, webhook or status check activates exactly once, price checked');
+
+  // vouchers: the owner makes single-use codes that turn a plan on without a payment
+  { // own block: these names are used by earlier groups too
+  const v1 =(await firmOf('Voucher Snoop')).c;
+  assert.equal((await H('POST', '/api/owner/vouchers', { plan: 'pro', months: 1 }, v1)).status, 403); // owner only
+  for (const bad of [{ plan: 'free', months: 1 }, { plan: 'pro', months: 0 }, { plan: 'pro', months: 1.5 }, { plan: 'pro', months: 1, count: 51 }, { plan: 'pro', months: 1, expires: '2001-01-01' }])
+    assert.equal((await H('POST', '/api/owner/vouchers', bad, own)).status, 400, JSON.stringify(bad));
+  const made = (await OK('POST', '/api/owner/vouchers', { plan: 'firm', months: 3, count: 3, note: 'promo' }, own)).codes;
+  assert.equal(made.length, 3); assert.equal(new Set(made).size, 3);
+  made.forEach((c) => assert.match(c, /^KK-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/));
+  const vf = await firmOf('Voucher Firm'), vfId = (await firmRow(vf.email)).id;
+  assert.equal((await H('POST', '/api/billing/voucher', { code: 'KK-AAAA-BBBB-CCCC' }, vf.c)).status, 400); // no such code
+  const used = await OK('POST', '/api/billing/voucher', { code: '  ' + made[0].toLowerCase().replace(/-/g, ' ') + ' ' }, vf.c); // typed loosely: case, spaces
+  assert.equal(used.plan, 'Firm'); assert.equal(used.months, 3);
+  const vrow = await firmRow(vf.email);
+  assert.equal(vrow.active_plan, 'firm'); assert.ok(daysTo(vrow.plan_expires) > 85 && daysTo(vrow.plan_expires) < 95, vrow.plan_expires);
+  const again = await H('POST', '/api/billing/voucher', { code: made[0] }, vf.c);
+  assert.equal(again.status, 400); assert.match(again.data.error, /already been used/);         // one use only
+  assert.equal((await firmRow(vf.email)).plan_expires, vrow.plan_expires);
+  const vbill = await OK('GET', '/api/billing', null, vf.c);
+  assert.ok(vbill.payments.some((p) => p.note === 'Voucher' && p.ref_no === made[0] && p.amount === 0 && p.status === 'approved'));
+  assert.ok((await logOf(vf.c)).some((a) => a.startsWith('Redeemed a voucher')));
+  let ov = (await OK('GET', '/api/owner', null, own)).vouchers;
+  const vst = (code) => ov.find((v) => v.code === code);
+  assert.equal(vst(made[0]).state, 'used'); assert.equal(vst(made[0]).firm_name, 'Voucher Firm'); assert.equal(vst(made[1]).state, 'unused'); assert.equal(vst(made[1]).note, 'promo');
+  assert.equal((await H('DELETE', '/api/owner/vouchers/' + vst(made[0]).id, null, own)).status, 400);   // a used one stays as it is
+  await OK('DELETE', '/api/owner/vouchers/' + vst(made[1]).id, null, own);
+  assert.equal((await H('POST', '/api/billing/voucher', { code: made[1] }, v1)).status, 400);          // disabled
+  assert.equal((await H('POST', '/api/billing/voucher', { code: made[2] }, null)).status, 401);    // signed out
+  // an expired voucher is refused
+  const exp = (await OK('POST', '/api/owner/vouchers', { plan: 'pro', months: 1, expires: new Date().toLocaleDateString('en-CA') }, own)).codes[0];
+  db.prepare('UPDATE vouchers SET expires=? WHERE code=?').run('2001-01-01', exp);
+  const expired = await H('POST', '/api/billing/voucher', { code: exp }, v1);
+  assert.equal(expired.status, 400); assert.match(expired.data.error, /expired/);
+  ov = (await OK('GET', '/api/owner', null, own)).vouchers;
+  assert.equal(vst(exp).state, 'expired'); assert.equal(vst(made[1]).state, 'disabled');
+  const rev0 = (await OK('GET', '/api/owner', null, own)).revenue;
+  await OK('POST', '/api/billing/voucher', { code: made[2] }, v1);
+  assert.equal((await OK('GET', '/api/owner', null, own)).revenue, rev0);                          // vouchers add nothing to revenue
+  for (let i = 0; i < 12; i++) await H('POST', '/api/billing/voucher', { code: 'KK-ZZZZ-ZZZZ-ZZZ' + i }, vf.c);
+  assert.equal((await H('POST', '/api/billing/voucher', { code: made[1] }, vf.c)).status, 429);         // guessing is slowed down
+  }
+  publicServer.close();
+  t('vouchers: owner-made single-use codes turn a plan on, refuse reuse, expiry and disabled codes, and cannot be guessed quickly');
 
   console.log(`\nAll ${n} test groups passed.`);
   server.close(); db.close();

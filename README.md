@@ -125,6 +125,17 @@ Paano gumagana:
 
 Pagsubok nang walang totoong bayad: gumawa ng test webhook project sa Ganap (Test mode), ilagay ang UUID at secret nito sa Owner Console, magbayad mula sa Plan & Billing at pindutin ang "Simulate successful payment" sa page ng Ganap. Ibalik ang live UUID at secret pagkatapos. Simulated na Ganap API at webhook ang nasa `test.js` (group 12 at 20).
 
+Kapag naka-set ang Ganap, online na lang ang bayad sa "Subscribe" form (Name, Billing term, Total, **Pay online**). Lumalabas lang ulit ang GCash reference form kapag walang Ganap secret.
+
+## Vouchers
+
+Code na nag-a-activate ng Pro o Firm nang walang bayad (promo, partner, refund, test account).
+
+- Owner Console → **Vouchers**: piliin ang plan, ilang buwan, ilang code (1–50), optional na expiry at note, tapos **Generate vouchers**. Lalabas ang mga code (hal. `KK-ABCD-EFGH-JKLM`) na may **Copy all**.
+- Sa customer: Plan & Billing → **Have a voucher?** (o sa loob ng Subscribe form) → ilagay ang code → **Redeem**. Firm admin lang ang puwedeng mag-redeem.
+- Isang beses lang magagamit ang bawat code. Puwedeng i-**Disable** ang hindi pa nagagamit. Gaya ng bayad ang pag-activate: dinudugtong sa natitirang araw, at dala ang halaga ng hindi nagamit na araw kapag ibang plan.
+- Lumalabas sa payment history bilang "Voucher" na ₱0, kaya hindi nadadagdag sa revenue. Limitado ang subok bawat firm at bawat IP para hindi mahulaan ang code (`test.js` group 21).
+
 ## Pro lang: CSV import at bank reconciliation
 
 Naka-lock sa Free (402 + "Upgrade needed"); bukas sa Pro at Firm. Ang mga feature key ay `import` at `bankrec` sa `PLANS`.

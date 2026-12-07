@@ -1194,6 +1194,7 @@ route('GET', '/api/owner', () => {
     archived: all('SELECT * FROM billing_archive ORDER BY id DESC LIMIT 100').map((b) => Object.assign(b, { amount: P(b.amount) })), // paid by firms that have since deleted their account
     revenue: P(get("SELECT COALESCE(SUM(amount),0) s FROM billing WHERE status='approved'").s + get('SELECT COALESCE(SUM(amount),0) s FROM billing_archive').s),
     pending_count: get("SELECT COUNT(*) n FROM billing WHERE status='pending'").n,
+    vouchers: all('SELECT id, code, plan, months, note, expires, created_at, used_at, firm_name, disabled FROM vouchers ORDER BY id DESC LIMIT 300').map((v) => Object.assign(v, { state: voucherState(v) })),
   };
 }, { owner: true });
 route('POST', '/api/owner/payments/:id', ({ params, body }) => tx(() => {
@@ -1404,7 +1405,8 @@ route('POST', '/api/billing/ganap', async ({ firm, user, body, req }) => {
   const id = nextId('ganap_checkouts'), key = `kk-${id}-${crypto.randomBytes(4).toString('hex')}`;
   run('INSERT INTO ganap_checkouts(id,key,firm_id,plan,months,amount,created_at) VALUES(?,?,?,?,?,?,?)', id, key, firm.id, body.plan, months, amount, now());
   const host = String(req.headers.host || '').replace(/[^a-z0-9.:-]/gi, '');
-  const r = await ganapCall('/v1/checkout', { projectUuid: ganapProject(), amount: amount / 100, idempotencyKey: key, customerName: user.name, customerEmail: user.email,
+  const payer = str(body.name, 120) || user.name; // the name the customer wants on the payment page and receipt
+  const r = await ganapCall('/v1/checkout', { projectUuid: ganapProject(), amount: amount / 100, idempotencyKey: key, customerName: payer, customerEmail: user.email,
     externalReference: key, metadata: { firm_id: firm.id, plan: body.plan, months }, successRedirectUrl: host ? `${isPublic(req) ? 'https' : 'http'}://${host}/#/billing` : undefined });
   const ref = str(r.referenceNumber, 80), given = str(r.redirectUrl, 1000);
   // in Ganap's test mode the answer is "GANAP-TEST-DO-NOT-PAY:<ref>" and the payment is simulated on Ganap's own pay page
@@ -1413,6 +1415,52 @@ route('POST', '/api/billing/ganap', async ({ firm, user, body, req }) => {
   run('UPDATE ganap_checkouts SET ref=?, url=? WHERE id=?', ref || null, url, id);
   return { url };
 }, { admin: true });
+/* ---------- vouchers: a code the owner hands out that turns on a paid plan without a payment ---------- */
+db.exec('CREATE TABLE IF NOT EXISTS vouchers(id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE, code TEXT NOT NULL, plan TEXT NOT NULL, months INTEGER NOT NULL, note TEXT, expires TEXT, created_at TEXT NOT NULL, used_at TEXT, firm_id INTEGER, firm_name TEXT, disabled INTEGER NOT NULL DEFAULT 0)');
+const VOUCHER_ABC = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no 0/O or 1/I, so a code read aloud or retyped stays right
+function newVoucherCode() {
+  for (;;) { // 12 random letters: about 60 bits, far beyond guessing within the attempt limits
+    const s = Array.from({ length: 12 }, () => VOUCHER_ABC[crypto.randomInt(VOUCHER_ABC.length)]).join('');
+    const code = `KK-${s.slice(0, 4)}-${s.slice(4, 8)}-${s.slice(8)}`;
+    if (!get('SELECT 1 FROM vouchers WHERE key=?', refKey(code))) return code;
+  }
+}
+const voucherState = (v) => (v.used_at ? 'used' : v.disabled ? 'disabled' : v.expires && v.expires < today() ? 'expired' : 'unused');
+route('POST', '/api/billing/voucher', ({ firm, body, req }) => {
+  throttle('voucher:' + firm.id, 10); throttle('voucher-ip:' + ipKey(clientIp(req)), 20);
+  const key = refKey(str(body.code, 40));
+  if (key.length < 6) bad('Enter the voucher code');
+  return tx(() => {
+    const v = get('SELECT * FROM vouchers WHERE key=?', key);
+    const state = v ? voucherState(v) : 'none';
+    if (state === 'used') bad('This voucher has already been used');
+    if (state === 'expired') bad(`This voucher expired on ${v.expires}`);
+    if (state !== 'unused' || !PLANS[v.plan] || !PLANS[v.plan].price) bad('That voucher code is not valid. Check the code and try again.');
+    run('UPDATE vouchers SET used_at=?, firm_id=?, firm_name=? WHERE id=?', now(), firm.id, firm.name, v.id);
+    run("INSERT INTO billing(id,firm_id,plan,months,amount,ref_no,status,note,created_at,decided_at) VALUES(?,?,?,?,0,?,'approved','Voucher',?,?)", nextId('billing'), firm.id, v.plan, v.months, v.code, now(), now());
+    activate(firm.id, v.plan, v.months);
+    return { plan: PLANS[v.plan].name, months: v.months, until: get('SELECT plan_expires FROM firms WHERE id=?', firm.id).plan_expires };
+  });
+}, { admin: true });
+route('POST', '/api/owner/vouchers', ({ body }) => {
+  const months = Number(body.months), count = Number(body.count) || 1, note = str(body.note, 120), expires = body.expires ? needDate(body.expires) : null;
+  if (!PLANS[body.plan] || !PLANS[body.plan].price) bad('Choose Pro or Firm');
+  if (!Number.isInteger(months) || months < 1 || months > 36) bad('Months must be a whole number from 1 to 36');
+  if (!Number.isInteger(count) || count < 1 || count > 50) bad('Make 1 to 50 vouchers at a time');
+  if (expires && expires < today()) bad('The expiry date is already past');
+  return tx(() => ({ codes: Array.from({ length: count }, () => {
+    const code = newVoucherCode();
+    run('INSERT INTO vouchers(key,code,plan,months,note,expires,created_at) VALUES(?,?,?,?,?,?,?)', refKey(code), code, body.plan, months, note, expires, now());
+    return code;
+  }) }));
+}, { owner: true });
+route('DELETE', '/api/owner/vouchers/:id', ({ params }) => {
+  const v = get('SELECT * FROM vouchers WHERE id=?', Number(params.id));
+  if (!v) throw new HttpError(404, 'Voucher not found');
+  if (v.used_at) bad('A used voucher cannot be disabled');
+  run('UPDATE vouchers SET disabled=1 WHERE id=?', v.id);
+}, { owner: true });
+
 // Back from Ganap's page: ask Ganap directly, so the plan activates even if the webhook is late or never arrives.
 route('POST', '/api/billing/ganap/check', async ({ firm, flags }) => {
   flags.noAudit = true; // a look-up; a payment it finds writes its own log line
@@ -1506,7 +1554,8 @@ const AUDIT = [
   ['POST', /^clients$/, 'Added a client'], ['PUT', /^c\/\d+$/, 'Edited the client profile'], ['POST', /^demo$/, 'Loaded the sample client'],
   ['POST', /^users$/, 'Added a team member'], ['DELETE', /^users\/(\d+)$/, 'Removed team member #$1'], ['POST', /^users\/(\d+)\/password$/, 'Reset the password of user #$1'], ['POST', /^password$/, 'Changed own password'],
   ['POST', /^billing\/pay$/, 'Submitted a plan payment'], ['POST', /^billing\/ganap$/, 'Started an online payment through Ganap'],['POST', /^owner\/payments\/(\d+)$/, 'Decided plan payment #$1'], ['PUT', /^owner\/firms\/(\d+)$/, 'Set the plan of firm #$1'],
-  ['POST', /^owner\/firms\/(\d+)\/reset-password$/, 'Reset the admin password of firm #$1'], ['PUT', /^owner\/settings$/, 'Changed platform settings'], ['POST', /^owner\/ganap\/.+$/, 'Matched or dismissed a Ganap payment'],
+  ['POST', /^owner\/firms\/(\d+)\/reset-password$/, 'Reset the admin password of firm #$1'], ['PUT', /^owner\/settings$/, 'Changed platform settings'],
+  ['POST', /^billing\/voucher$/, 'Redeemed a voucher'], ['POST', /^owner\/vouchers$/, 'Generated plan vouchers'], ['DELETE', /^owner\/vouchers\/(\d+)$/, 'Disabled voucher #$1'], ['POST', /^owner\/ganap\/.+$/, 'Matched or dismissed a Ganap payment'],
 ];
 if (!all('PRAGMA table_info(audit)').some((c) => c.name === 'client_name')) db.exec('ALTER TABLE audit ADD COLUMN client_name TEXT');
 // The client's name is written into the log line itself, so the line still says which client after that client is deleted.

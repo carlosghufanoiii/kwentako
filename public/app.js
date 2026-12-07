@@ -960,29 +960,58 @@ VIEWS.billing = async () => {
     ${pending ? `<div class="note">Your payment for <b>${esc(b.plans[pending.plan].name)}</b> (ref ${esc(pending.ref_no)}) is waiting for confirmation. Your plan activates once it is verified.</div>` : ''}
     <div class="plans" style="margin:0 0 20px">${Object.entries(b.plans).map(([k, p]) => `<div class="plan${k === 'pro' ? ' hot' : ''}"><h3>${p.name}</h3><div class="price">₱${p.price.toLocaleString()}${p.price ? '<small>/month</small>' : ''}</div><ul>${feat[k].map((x) => `<li>${x}</li>`).join('')}</ul>
       ${k === me.firm.plan && k === 'free' ? '<button class="btn ghost" disabled>Current plan</button>' : p.price ? `<button class="btn" data-plan="${k}"${pending ? ' disabled' : ''}>${k === me.firm.plan ? 'Renew' : (p.price < ((b.plans[me.firm.plan] || {}).price || 0) ? 'Switch to ' : 'Upgrade to ') + p.name}</button>` : ''}</div>`).join('')}</div>
-    <h2>Payment history</h2>` + table([{ t: 'Date', f: (p) => esc(p.created_at.slice(0, 10)) }, { t: 'Plan', f: (p) => esc(b.plans[p.plan].name) }, { t: 'Months', n: 1, f: (p) => p.months }, { t: 'Amount', n: 1, f: (p) => peso(p.amount) }, { t: 'GCash ref', f: (p) => esc(p.ref_no) },
+    ${me.user.role === 'admin' ? `<div class="card vc-card"><div><h3>Have a voucher?</h3><p class="muted">Enter the code from KwentaKo to turn on your plan. No payment needed.</p></div><form id="vcForm"><div class="vc-row"><input name="code" required placeholder="KK-XXXX-XXXX-XXXX" autocomplete="off" spellcheck="false"><button class="btn">Redeem</button></div><div class="err" id="vcErr"></div></form></div>` : ''}
+    <h2>Payment history</h2>` + table([{ t: 'Date', f: (p) => esc(p.created_at.slice(0, 10)) }, { t: 'Plan', f: (p) => esc(b.plans[p.plan].name) }, { t: 'Months', n: 1, f: (p) => p.months }, { t: 'Amount', n: 1, f: (p) => peso(p.amount) }, { t: 'Reference', f: (p) => esc(p.ref_no) },
       { t: 'Status', f: (p) => `<span class="pill ${p.status === 'approved' ? '' : p.status === 'pending' ? 'amber' : 'red'}">${p.status}</span>${p.note ? ` <span class="muted">${esc(p.note)}</span>` : ''}` }], b.payments, { empty: 'No payments yet.' }));
+  const admin = me.user.role === 'admin';
+  // a voucher from KwentaKo turns a plan on without a payment
+  const redeem = async (code, errEl) => {
+    try {
+      const r = await api('POST', '/api/billing/voucher', { code });
+      closeModal(); await refreshMe(); render(); toast(`Voucher applied: ${r.plan} is active until ${r.until}`);
+    } catch (err) { errEl.textContent = err.message; }
+  };
+  if (Q('#vcForm')) Q('#vcForm').onsubmit = async (e) => { e.preventDefault(); const btn = Q('button', e.target); btn.disabled = true; await redeem(e.target.code.value, Q('#vcErr')); btn.disabled = false; };
   QA('[data-plan]').forEach((btn) => (btn.onclick = () => {
     const k = btn.dataset.plan, p = b.plans[k];
-    if (me.user.role !== 'admin') return toast('Only the firm admin can change the plan');
+    if (!admin) return toast('Only the firm admin can change the plan');
+    const switching = me.firm.plan !== 'free' && me.firm.plan !== k ? `<div class="note">You are on <b>${esc(me.firm.plan_name)}</b> until ${esc(me.firm.plan_expires)}. The switch to ${esc(p.name)} happens when your payment clears. The days you have not used are not lost: they are carried over at their value.${k === 'pro' ? ' The Pro limits (10 clients, 3 users) apply from then.' : ''}</div>` : '';
+    if (b.ganap) {
+      // online payment through Ganap: KwentaKo starts a checkout for exactly this plan and term; the plan activates when Ganap confirms
+      const terms = Object.entries(b.terms).map(([m, c]) => `<option value="${m}">${m} month${m > 1 ? 's' : ''} — ₱${(p.price * c).toLocaleString()}${m != c ? ' · 2 months free' : ''}</option>`).join('');
+      const box = modal(`<form class="sub">
+        <div class="sub-head"><img src="/logo.svg" alt=""><div><div class="sub-kicker">Subscribe to</div><h2>KwentaKo ${esc(p.name)}</h2></div><div class="sub-price">₱${p.price.toLocaleString()}<small>/month</small></div></div>
+        ${switching}
+        <div class="grid">
+          <label class="full">Name<input name="name" required maxlength="120" autocomplete="name" value="${esc(me.user.name)}"><div class="hint">Shown on the payment page and on your receipt.</div></label>
+          <label class="full">Billing term<select name="months">${terms}</select></label>
+        </div>
+        <div class="sub-total"><span>Total</span><b id="gnAmt"></b></div>
+        <div class="err"></div>
+        <button class="btn sub-pay">Pay online</button>
+        <div class="sub-ways">GCash · Maya · any QR Ph bank app<br>Your plan turns on as soon as the payment clears.</div>
+        <details class="sub-voucher"><summary>Have a voucher code?</summary><div class="vc-row"><input name="vcode" placeholder="KK-XXXX-XXXX-XXXX" autocomplete="off" spellcheck="false"><button type="button" class="btn ghost" id="vcGo">Redeem</button></div></details>
+        <div class="actions"><button type="button" class="btn ghost" data-close>Cancel</button></div>
+      </form>`);
+      const form = Q('form', box), sel = form.months, amt = () => (Q('#gnAmt').textContent = '₱' + (p.price * b.terms[sel.value]).toLocaleString());
+      amt(); sel.onchange = amt;
+      Q('#vcGo').onclick = () => redeem(form.vcode.value, Q('.err', form));
+      form.vcode.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); Q('#vcGo').click(); } };
+      form.onsubmit = async (e) => {
+        e.preventDefault();
+        const go = Q('.sub-pay', form); if (go.disabled) return; go.disabled = true; go.textContent = 'Opening the payment page…';
+        try { const r = await api('POST', '/api/billing/ganap', { plan: k, months: Number(sel.value), name: form.elements.name.value }); try { sessionStorage.kk_ganap = '1'; } catch { /* private mode */ } location.href = r.url; }
+        catch (err) { Q('.err', form).textContent = err.message; go.disabled = false; go.textContent = 'Pay online'; }
+      };
+      return;
+    }
+    // no online payment set up: a GCash transfer with its reference number, approved by KwentaKo
     const form = openForm({ title: `Subscribe to ${p.name}`, submit: 'Submit payment', fields: [
       { k: 'months', label: 'Billing term', type: 'select', full: true, options: Object.entries(b.terms).map(([m, c]) => [m, `${m} month${m > 1 ? 's' : ''} — ₱${(p.price * c).toLocaleString()}${m != c ? ' (2 months free)' : ''}`]) },
       { k: 'ref_no', label: 'GCash reference number', req: true, full: true, hint: 'Send the amount through GCash first, then enter the reference number from the receipt.' }],
       onSubmit: async (v) => { await api('POST', '/api/billing/pay', { plan: k, months: Number(v.months), ref_no: v.ref_no }); render(); toast('Payment submitted for confirmation'); } });
-    if (me.firm.plan !== 'free' && me.firm.plan !== k) Q('.grid', form).insertAdjacentHTML('beforebegin', `<div class="note">You are on <b>${esc(me.firm.plan_name)}</b> until ${esc(me.firm.plan_expires)}. The switch to ${esc(p.name)} happens when your payment is confirmed. The days you have not used are not lost: they are carried over at their value.${k === 'pro' ? ' The Pro limits (10 clients, 3 users) apply from then.' : ''}</div>`);
-    // online payment through Ganap: KwentaKo starts a checkout for exactly this plan and term; the plan activates when Ganap confirms
-    if (b.ganap) {
-      const sel = Q('[name=months]', form), price = () => p.price * b.terms[sel.value];
-      Q('.grid', form).insertAdjacentHTML('afterend', `<div class="info" style="margin-top:12px"><b>Or pay online now</b> with GCash, Maya or any QR Ph bank app, for the term chosen above. No reference number needed: your plan activates as soon as Ganap confirms the payment.
-        <div style="margin-top:10px"><button type="button" class="btn" id="gnPay">Pay ₱<span id="gnAmt">${price().toLocaleString()}</span> online</button></div></div>`);
-      sel.addEventListener('change', () => (Q('#gnAmt').textContent = price().toLocaleString()));
-      Q('#gnPay').onclick = async () => {
-        const btn = Q('#gnPay'); if (btn.disabled) return; btn.disabled = true;
-        try { const r = await api('POST', '/api/billing/ganap', { plan: k, months: Number(sel.value) }); try { sessionStorage.kk_ganap = '1'; } catch { /* private mode */ } location.href = r.url; }
-        catch (err) { toast(err.message); btn.disabled = false; }
-      };
-    }
-    Q('.grid', form).insertAdjacentHTML('beforebegin', b.gcash.number ? `<div class="info">Send payment via GCash to <b>${esc(b.gcash.number)}</b> (${esc(b.gcash.name)}).${b.gcash.note ? '<br>' + esc(b.gcash.note) : ''}</div>` : b.ganap ? `<div class="info">Pay online with the button below. GCash transfer details are not set up.</div>` : `<div class="note">Payment details are not set up yet. Please contact support.</div>`);
+    if (switching) Q('.grid', form).insertAdjacentHTML('beforebegin', switching);
+    Q('.grid', form).insertAdjacentHTML('beforebegin', b.gcash.number ? `<div class="info">Send payment via GCash to <b>${esc(b.gcash.number)}</b> (${esc(b.gcash.name)}).${b.gcash.note ? '<br>' + esc(b.gcash.note) : ''}</div>` : `<div class="note">Payment details are not set up yet. Please contact support.</div>`);
   }));
 };
 VIEWS.team = async () => {
@@ -1011,6 +1040,14 @@ VIEWS.owner = async () => {
       <form id="gn" class="grid"><label>Project UUID<input name="ganap_project" value="${esc(o.settings.ganap_project)}" autocomplete="off"></label><label>Secret key<input name="ganap_secret" type="password" autocomplete="off" placeholder="${o.ganap.secret_set ? 'saved — leave blank to keep' : 'paste from Ganap'}"></label><div><button class="btn">Save</button></div></form>
       ${o.ganap.events.length ? `<h3 style="margin-top:16px">Ganap notices waiting for your decision</h3><p class="muted" style="margin:4px 0 10px">Nothing was activated for these. Check each one in your Ganap account, then match it to a firm or dismiss it.</p>` + table([{ t: 'Date', f: (e) => esc(e.created_at.slice(0, 10)) }, { t: 'Ganap ref', f: (e) => esc(e.ref) }, { t: 'Payer', f: (e) => `${esc(e.name || '-')}<div class="muted">${esc(e.email || '')}</div>` }, { t: 'Amount', n: 1, f: (e) => peso(e.amount) }, { t: 'Why', f: (e) => (e.status === 'ignored' ? '<span class="pill amber">not marked paid</span> ' : '') + esc(e.detail) },
         { t: '', f: (e) => `<button class="btn small" data-gm="${esc(e.ref)}">Match</button> <button class="btn ghost small" data-gd="${esc(e.ref)}">Dismiss</button>` }], o.ganap.events) : ''}</div>
+    <div class="card" style="margin-bottom:16px"><h3>Vouchers</h3><p class="muted" style="margin:6px 0 12px">A voucher turns on a paid plan without a payment: for promos, partners, refunds or test accounts. Each code works once. The customer enters it under Plan &amp; Billing.</p>
+      <form id="vg" class="grid"><label>Plan<select name="plan"><option value="pro">Pro</option><option value="firm">Firm</option></select></label><label>Months<input name="months" type="number" min="1" max="36" step="1" value="1" required></label>
+      <label>How many codes<input name="count" type="number" min="1" max="50" step="1" value="1" required></label><label>Expires (optional)<input name="expires" type="date"></label>
+      <label class="full">Note (only you see it)<input name="note" maxlength="120" placeholder="e.g. Facebook promo, partner firm"></label><div><button class="btn">Generate vouchers</button></div></form>
+      ${o.vouchers.length ? '<div style="margin-top:14px"></div>' + table([{ t: 'Code', f: (v) => `<span class="vc-code">${esc(v.code)}</span>` }, { t: 'Plan', f: (v) => esc(v.plan === 'firm' ? 'Firm' : 'Pro') }, { t: 'Months', n: 1, f: (v) => v.months },
+        { t: 'Status', f: (v) => v.state === 'used' ? `<span class="pill gray">used</span><div class="muted">${esc(v.firm_name || 'a firm')} · ${esc(String(v.used_at).slice(0, 10))}</div>` : v.state === 'unused' ? `<span class="pill">unused</span>${v.expires ? `<div class="muted">until ${esc(v.expires)}</div>` : ''}` : `<span class="pill ${v.state === 'expired' ? 'amber' : 'red'}">${v.state}</span>` },
+        { t: 'Note', f: (v) => esc(v.note || '') }, { t: 'Made', f: (v) => esc(v.created_at.slice(0, 10)) },
+        { t: '', f: (v) => (v.state === 'unused' ? `<button class="btn ghost small" data-vcopy="${esc(v.code)}">Copy</button> <button class="btn danger small" data-voff="${v.id}">Disable</button>` : '') }], o.vouchers) : ''}</div>
     <div class="card" style="margin-bottom:16px"><h3>Operator details shown on the Terms and Privacy pages</h3><p class="muted" style="margin:6px 0 12px">The Data Privacy Act expects customers to know who holds their data and how to reach you. Leave nothing blank before you go live.</p>
       <form id="lg" class="grid"><label>Business / registered name<input name="legal_name" value="${esc(o.settings.legal_name)}"></label><label>Contact email<input name="legal_email" type="email" value="${esc(o.settings.legal_email)}"></label>
       <label>Business address<input name="legal_address" value="${esc(o.settings.legal_address)}"></label><label>Data Protection Officer (name and email)<input name="legal_dpo" value="${esc(o.settings.legal_dpo)}"></label><div><button class="btn">Save</button></div></form></div>
@@ -1027,6 +1064,23 @@ VIEWS.owner = async () => {
   QA('[data-gm]').forEach((b) => (b.onclick = () => openForm({ title: 'Match Ganap payment ' + b.dataset.gm, submit: 'Activate plan', values: { plan: 'pro', months: 1 }, fields: [
     { k: 'firm_id', label: 'Firm', type: 'select', full: true, options: o.firms.map((f) => [f.id, `${f.name} (${f.email})`]) }, { k: 'plan', label: 'Plan', type: 'select', options: [['pro', 'Pro'], ['firm', 'Firm']] }, { k: 'months', label: 'Months', type: 'number' }],
     onSubmit: async (v) => { await api('POST', '/api/owner/ganap/' + encodeURIComponent(b.dataset.gm), { firm_id: Number(v.firm_id), plan: v.plan, months: Number(v.months) }); await refreshMe(); render(); toast('Plan activated'); } })));
+  const copy = async (text) => { try { await navigator.clipboard.writeText(text); toast('Copied'); } catch { prompt('Copy this:', text); } };
+  Q('#vg').onsubmit = async (e) => {
+    e.preventDefault();
+    const btn = Q('button', e.target); btn.disabled = true;
+    try {
+      const v = Object.fromEntries(new FormData(e.target)), r = await api('POST', '/api/owner/vouchers', Object.assign(v, { months: Number(v.months), count: Number(v.count) }));
+      const list = r.codes.join('\n'), plan = v.plan === 'firm' ? 'Firm' : 'Pro';
+      const box = modal(`<h2>${r.codes.length} voucher${r.codes.length > 1 ? 's' : ''} ready</h2><p class="muted">${plan}, ${v.months} month${v.months > 1 ? 's' : ''} each${v.expires ? `, usable until ${esc(v.expires)}` : ''}. Give each code to one customer: they enter it under Plan &amp; Billing.</p>
+        <textarea class="vc-list" readonly rows="${Math.min(10, r.codes.length + 1)}">${esc(list)}</textarea>
+        <div class="actions"><button type="button" class="btn ghost" id="vcCopy">Copy all</button><button class="btn" data-close>Done</button></div>`);
+      Q('#vcCopy', box).onclick = () => copy(list);
+      QA('[data-close]', box).forEach((x) => (x.onclick = () => { closeModal(); render(); }));
+    } catch (err) { toast(err.message); }
+    btn.disabled = false;
+  };
+  QA('[data-vcopy]').forEach((b) => (b.onclick = () => copy(b.dataset.vcopy)));
+  QA('[data-voff]').forEach((b) => (b.onclick = async () => { if (!confirm('Disable this voucher? It will no longer work.')) return; try { await api('DELETE', '/api/owner/vouchers/' + b.dataset.voff); render(); } catch (err) { toast(err.message); } }));
   const decide = (id, action) => async () => { const note = action === 'reject' ? prompt('Reason (shown to the customer):') : ''; if (note === null) return; try { await api('POST', '/api/owner/payments/' + id, { action, note }); await refreshMe(); render(); } catch (err) { alert(err.message); } };
   QA('[data-ok]').forEach((b) => (b.onclick = decide(b.dataset.ok, 'approve')));
   QA('[data-no]').forEach((b) => (b.onclick = decide(b.dataset.no, 'reject')));
