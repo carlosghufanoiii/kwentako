@@ -1,0 +1,6 @@
+# KwentaKo: the public pages may be indexed; the API is for the app only.
+User-agent: *
+Allow: /
+Disallow: /api/
+
+Sitemap: https://kwentako.magia.ph/sitemap.xml

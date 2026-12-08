@@ -1087,6 +1087,35 @@ async function envCheck() {
   await new Promise((r) => smtp.close(r));
   }
   t('email codes: change password needs a code from the email, forgot password without telling which emails exist, tries and send limits, owner test email');
+
+  // search engines and link previews: the landing page describes itself; robots.txt and the sitemap are served
+  {
+  const SITE = 'https://kwentako.magia.ph', get = async (u) => { const r = await fetch(base + u); return { status: r.status, type: r.headers.get('content-type') || '', text: await r.text() }; };
+  const page = (await get('/')).text;
+  for (const s of ['<meta name="description" content="', `<link rel="canonical" href="${SITE}/">`, `<meta property="og:image" content="${SITE}/og.png">`, '<meta name="twitter:card" content="summary_large_image">']) assert.ok(page.includes(s), s);
+  const desc = /<meta name="description" content="([^"]+)">/.exec(page)[1];
+  assert.ok(desc.length >= 110 && desc.length <= 160, 'description length ' + desc.length);                             // long enough to say something, short enough not to be cut
+  const ld = JSON.parse(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/.exec(page)[1]);                     // must stay valid JSON
+  const app = ld['@graph'].find((x) => x['@type'] === 'SoftwareApplication');
+  assert.deepEqual(app.offers.map((o) => [o.name, o.price, o.priceCurrency]), [['Free', '0', 'PHP'], ['Pro', '499', 'PHP'], ['Firm', '1299', 'PHP']]);
+  for (const shown of ['₱0', '₱499', '₱1,299', '3 clients', '10 clients', 'Unlimited clients']) assert.ok(page.includes(shown), shown); // the same prices and limits a visitor reads on the page
+  assert.ok(!('aggregateRating' in app) && !('review' in app));                                                         // no ratings we do not have
+  const robots = await get('/robots.txt');
+  assert.equal(robots.status, 200); assert.match(robots.type, /^text\/plain/);
+  assert.ok(robots.text.includes('Disallow: /api/')); assert.ok(robots.text.includes(`Sitemap: ${SITE}/sitemap.xml`));
+  const map = await get('/sitemap.xml');
+  assert.equal(map.status, 200); assert.match(map.type, /xml/);
+  for (const u of ['/', '/terms.html', '/privacy.html']) {
+    assert.ok(map.text.includes(`<loc>${SITE}${u}</loc>`), u);
+    assert.equal((await get(u)).status, 200);                                                                            // every listed page exists
+  }
+  for (const u of ['/terms.html', '/privacy.html']) assert.ok((await get(u)).text.includes(`<link rel="canonical" href="${SITE}${u}">`), u);
+  const og = await fetch(base + '/og.png');
+  assert.equal(og.status, 200); assert.equal(og.headers.get('content-type'), 'image/png');
+  const png = Buffer.from(await og.arrayBuffer());
+  assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [1200, 630]);                                          // the size link previews expect
+  }
+  t('search engines: page description, link preview image, structured data in step with the prices, robots.txt and sitemap');
   publicServer.close();
 
   console.log(`\nAll ${n} test groups passed.`);
