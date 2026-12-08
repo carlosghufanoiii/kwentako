@@ -35,7 +35,7 @@ const C = (p) => `/api/c/${S.cid}${p}`;
 
 /* ---------- ui helpers ---------- */
 function toast(msg) { const t = Q('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => (t.hidden = true), 2600); }
-function modal(html, wide) { const b = Q('#modalBox'); b.className = 'modal-box' + (wide ? ' wide' : ''); b.innerHTML = html; Q('#modal').hidden = false; QA('[data-close]', b).forEach((x) => (x.onclick = closeModal)); return b; }
+function modal(html, wide) { const b = Q('#modalBox'); b.className = 'modal-box' + (wide ? ' wide' : '') + (wide === 'x' ? ' xw' : ''); b.innerHTML = html; Q('#modal').hidden = false; QA('[data-close]', b).forEach((x) => (x.onclick = closeModal)); return b; }
 function closeModal() { Q('#modal').hidden = true; document.body.classList.remove('print-modal'); }
 Q('#modal').addEventListener('mousedown', (e) => { if (e.target.id === 'modal') closeModal(); });
 function upgradePrompt(msg) {
@@ -96,7 +96,7 @@ function bindRange(cb) { for (const [id, k] of [['#rFrom', 'from'], ['#rTo', 'to
 const quarterBar = () => `<select id="qYear">${[YEAR - 2, YEAR - 1, YEAR, YEAR + 1].map((y) => `<option${y === S.year ? ' selected' : ''}>${y}</option>`).join('')}</select>
   <select id="qQ">${[1, 2, 3, 4].map((q) => `<option value="${q}"${q === S.q ? ' selected' : ''}>Quarter ${q}</option>`).join('')}</select>`;
 function bindQuarter(cb) { const y = Q('#qYear'), q = Q('#qQ'); if (y) y.onchange = () => { S.year = Number(y.value); cb(); }; if (q) q.onchange = () => { S.q = Number(q.value); cb(); }; }
-const page = (title, right, body) => { Q('#main').innerHTML = `<div class="page-head"><h1>${esc(title)}</h1><div class="bar">${right || ''}</div></div>${body}`; };
+const page = (title, right, body) => { Q('#main').innerHTML = `<div class="page-head"><h1>${esc(title)}${PRO_PAGES.has(location.hash.replace('#/', '')) ? proTag(true) : ''}</h1><div class="bar">${right || ''}</div></div>${body}`; };
 const atcList = () => (S.ebir && S.ebir.atc.length ? [{ code: '', rate: 0, desc: 'No withholding' }].concat(S.ebir.atc) : Tax.ATC);
 const acctOpts = (filter) => S.accounts.filter((a) => a.active && (!filter || filter(a))).map((a) => [a.id, `${a.code} - ${a.name}`]);
 const cashOpts = () => acctOpts((a) => a.subtype === 'cash');
@@ -139,8 +139,8 @@ Q('#authForm').onsubmit = async (e) => {
 
 /* ---------- shell ---------- */
 const NAV = [
-  ['Firm', [['dashboard', 'Dashboard'], ['clients', 'Clients'], ['calc', 'BIR Calculators'], ['intl', 'International'], ['deadlines', 'Deadlines'], ['billing', 'Plan & Billing'], ['team', 'Team'], ['activity', 'Activity Log'], ['help', 'Help']]],
-  ['Client books', [['c/overview', 'Overview'], ['c/sales', 'Sales'], ['c/purchases', 'Purchases & Expenses'], ['c/journal', 'Journal & Books'], ['c/reports', 'Financial Reports'], ['c/recon', 'Bank Reconciliation'], ['c/tax', 'BIR Tax'], ['c/filing', 'Filing Center'], ['c/compliance', 'Compliance'], ['c/accounts', 'Chart of Accounts'], ['c/contacts', 'Customers & Suppliers']]],
+  ['Firm', [['dashboard', 'Dashboard'], ['clients', 'Clients'], ['calc', 'BIR Calculators'], ['intl', 'International'], ['deadlines', 'Deadlines'], ['work', 'Work Tracker'], ['fees', 'Client Billing'], ['billing', 'Plan & Billing'], ['team', 'Team'], ['activity', 'Activity Log'], ['help', 'Help']]],
+  ['Client books', [['c/overview', 'Overview'], ['c/sales', 'Sales'], ['c/purchases', 'Purchases & Expenses'], ['c/journal', 'Journal & Books'], ['c/reports', 'Financial Reports'], ['c/recon', 'Bank Reconciliation'], ['c/payroll', 'Payroll'], ['c/assets', 'Fixed Assets'], ['c/tax', 'BIR Tax'], ['c/filing', 'Filing Center'], ['c/compliance', 'Compliance'], ['c/accounts', 'Chart of Accounts'], ['c/contacts', 'Customers & Suppliers']]],
 ];
 const ICONS = {
   dashboard: '<rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/>',
@@ -164,6 +164,10 @@ const ICONS = {
   'c/contacts': '<rect x="3" y="5" width="18" height="14" rx="2.5"/><circle cx="9" cy="11" r="2.2"/><path d="M5.8 16a3.4 3.4 0 0 1 6.4 0M15 10h3M15 14h3"/>',
   help: '<circle cx="12" cy="12" r="9"/><path d="M9.6 9.3a2.5 2.5 0 1 1 3.6 2.3c-.8.5-1.2 1-1.2 1.9M12 17h.01"/>',
   owner: '<path d="M12 3 5 6v5.5c0 4.4 3 7.6 7 9.5 4-1.9 7-5.1 7-9.5V6z"/>',
+  work: '<rect x="4" y="4" width="16" height="17" rx="2.5"/><path d="M9 3h6v3H9zM8 11l2 2 4-4M8 17h8"/>',
+  fees: '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6M9 16h3"/>',
+  'c/payroll': '<circle cx="9" cy="8" r="3.2"/><path d="M3 20a6 6 0 0 1 12 0"/><rect x="15" y="9" width="6.5" height="9" rx="1.2"/><path d="M17 12h2.5M17 15h2.5"/>',
+  'c/assets': '<path d="M3 21h18M5 21V9l7-5 7 5v12"/><path d="M9 21v-6h6v6"/>',
 };
 const svg = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
 const KI = {
@@ -172,6 +176,9 @@ const KI = {
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>', star: '<path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>', moon: '<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5z"/>',
 };
+// The small PRO tag marks the Pro tools in the menu and on their pages.
+const PRO_PAGES = new Set(['c/payroll', 'c/assets', 'work', 'fees', 'c/recon']);
+const proTag = (big) => `<span class="pro-tag${big ? ' big' : ''}" title="Pro feature">${svg(KI.star)}PRO</span>`;
 const kpi = (label, value, ic, tone = 'g') => `<div class="kpi t-${tone}"><div class="ki">${svg(ic.startsWith('<') ? ic : KI[ic])}</div><div><div class="l">${label}</div><div class="v">${value}</div></div></div>`;
 const initials = (name) => String(name || '?').split(/\s+/).filter((w) => /[a-z0-9]/i.test(w[0])).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
 const short = (n) => { const a = Math.abs(n); return a >= 1e9 ? (n / 1e9).toFixed(1) + 'B' : a >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : a >= 1e3 ? Math.round(n / 1e3) + 'K' : String(Math.round(n)); };
@@ -185,7 +192,7 @@ function shell() {
   const p = S.me, lim = p.limits;
   const meter = (used, max) => (max ? `<div class="meter"><i style="width:${Math.min(100, (used / max) * 100)}%"></i></div>` : '');
   Q('#side').innerHTML = `<div class="brand"><img src="/logo.svg" alt=""><span>Kwenta<b>Ko</b></span></div>` +
-    nav.map(([g, items]) => `<div class="grp">${g}</div>` + items.map(([h, l]) => `<a href="#/${h}"${h === curHash ? ' class="on"' : ''}>${icon(h)}${h === 'c/tax' && isIntl() ? 'Tax' : l}</a>`).join('')).join('') +
+    nav.map(([g, items]) => `<div class="grp">${g}</div>` + items.map(([h, l]) => `<a href="#/${h}"${h === curHash ? ' class="on"' : ''}>${icon(h)}<span class="nl">${h === 'c/tax' && isIntl() ? 'Tax' : l}</span>${PRO_PAGES.has(h) ? '<span class="pro-tag mini" title="Pro feature">PRO</span>' : ''}</a>`).join('')).join('') +
     `<div class="foot"><span class="planpill">${esc(p.firm.plan_name)} plan</span>
       <div style="margin-top:8px">${p.usage.clients}${lim.clients ? ' of ' + lim.clients : ''} clients</div>${meter(p.usage.clients, lim.clients)}
       ${lim.tx ? `<div style="margin-top:6px">${p.usage.tx} of ${lim.tx} transactions this month</div>${meter(p.usage.tx, lim.tx)}` : ''}
@@ -486,6 +493,269 @@ VIEWS['c/recon'] = async () => {
   QA('[data-undo]').forEach((b) => (b.onclick = async () => { if (confirm('Undo this reconciliation? Its entries go back to the unmatched list.')) { try { await api('DELETE', C('/recon/' + b.dataset.undo)); render(); } catch (err) { toast(err.message); } } }));
   calc();
 };
+
+/* ---------- Pro tools: payroll, fixed assets, work tracker, client billing ---------- */
+// Each shows the small PRO tag and how much of the plan's cap is used. Free gets a small trial; Firm has no cap.
+function quotaBar(q, noun) {
+  if (!q) return '';
+  if (q.max == null) return `<div class="quota ok">${proTag()}<span class="grow">No limit on your ${esc(S.me.firm.plan_name)} plan · ${q.used} ${noun}</span></div>`;
+  const full = q.used >= q.max, pct = Math.min(100, (q.used / q.max) * 100);
+  const msg = q.plan === 'free' ? `Free trial: <b>${q.used} of ${q.max}</b> ${noun}. Pro allows up to ${q.pro}; Firm has no limit.`
+    : `<b>${q.used} of ${q.max}</b> ${noun} on your ${esc(S.me.firm.plan_name)} plan. Firm has no limit.`;
+  return `<div class="quota${full ? ' full' : ''}">${proTag()}<span class="grow">${msg}${full ? ' <b>Limit reached.</b>' : ''}</span><div class="qm"><i style="width:${pct}%"></i></div><a class="btn small" href="#/billing">Upgrade</a></div>`;
+}
+const ym = (d) => d.slice(0, 7);
+const nextYm = (m) => { const y = Number(m.slice(0, 4)), mo = Number(m.slice(5, 7)); return mo === 12 ? `${y + 1}-01` : `${y}-${pad(mo + 1)}`; };
+const ymEnd = (m) => { const y = Number(m.slice(0, 4)), mo = Number(m.slice(5, 7)); return `${m}-${pad(new Date(y, mo, 0).getDate())}`; };
+const ymName = (m) => `${MON[Number(m.slice(5, 7)) - 1]} ${m.slice(0, 4)}`;
+const printModal = () => { document.body.classList.add('print-modal'); window.print(); };
+const ask = async (msg, fn) => { if (confirm(msg)) { try { await fn(); } catch (err) { toast(err.message); } } };
+
+/* payroll */
+let payYear = YEAR;
+const EMP_FIELDS = [{ k: 'name', label: 'Full name', req: true, full: true }, { k: 'position', label: 'Position' }, { k: 'tin', label: 'TIN' },
+  { k: 'monthly_basic', label: 'Monthly basic pay', type: 'number', req: true }, { k: 'allowance', label: 'Non-taxable allowance per month', type: 'number', hint: 'De minimis benefits, e.g. rice or uniform allowance' },
+  { k: 'mwe', label: 'Minimum wage earner (exempt from withholding tax)', type: 'checkbox', full: true }];
+VIEWS['c/payroll'] = async () => {
+  if (isIntl()) return page('Payroll', '', `<div class="card" style="max-width:640px"><h3>For Philippine clients</h3><p class="muted">Payroll uses the SSS, PhilHealth, Pag-IBIG and BIR withholding tables, so it is available for Philippine clients only.</p></div>`);
+  const [d, sm] = await Promise.all([api('GET', C('/payroll')), api('GET', C('/payroll/summary') + qs({ year: payYear }))]);
+  const act = d.employees.filter((e) => e.active), last = d.runs[0], c = client();
+  page('Payroll', `<button class="btn ghost small" id="emAdd">Add employee</button><button class="btn small" id="prRun">Run payroll</button>`,
+    quotaBar(d.quota, 'active employees for this client') +
+    `<div class="kpis">${kpi('Active employees', act.length, ICONS.clients)}${kpi('Monthly basic pay', '₱' + peso(act.reduce((a, e) => a + e.monthly_basic, 0)), 'cash')}${kpi('Last payroll', last ? esc(ymName(last.period)) : '—', 'clock', 'a')}${kpi('Last net pay', last ? '₱' + peso(last.net) : '—', 'out', 'v')}</div>
+    <h2>Employees</h2>` +
+    table([{ t: 'Name', f: (e) => `<b>${esc(e.name)}</b>${e.position ? `<div class="muted small">${esc(e.position)}</div>` : ''}` }, { t: 'TIN', f: (e) => esc(e.tin || '') },
+      { t: 'Monthly basic', n: 1, f: (e) => peso(e.monthly_basic) }, { t: 'Allowance', n: 1, f: (e) => pesoZ(e.allowance) }, { t: 'MWE', f: (e) => (e.mwe ? '<span class="pill blue">MWE</span>' : '') },
+      { t: 'Status', f: (e) => (e.active ? '<span class="pill">Active</span>' : '<span class="pill gray">Inactive</span>') },
+      { t: '', f: (e) => `<span class="acts"><button class="btn ghost small" data-emed="${e.id}">Edit</button> <button class="btn danger small" data-emdel="${e.id}">Remove</button></span>` }],
+    d.employees, { empty: 'No employees yet. Add the people this client pays every month.' }) +
+    `<h2 style="margin-top:20px">Payroll runs</h2>` +
+    table([{ t: 'Month', f: (r) => `<b>${esc(ymName(r.period))}</b>` }, { t: 'Pay date', f: (r) => esc(r.pay_date) }, { t: 'Employees', n: 1, f: (r) => r.n },
+      { t: 'Gross pay', n: 1, f: (r) => peso(r.gross) }, { t: 'Employee share', n: 1, f: (r) => peso(r.ee) }, { t: 'Employer share', n: 1, f: (r) => peso(r.er) },
+      { t: 'Tax withheld', n: 1, f: (r) => peso(r.tax) }, { t: 'Net pay', n: 1, f: (r) => `<b>${peso(r.net)}</b>` },
+      { t: '', f: (r) => `<span class="acts"><button class="btn ghost small" data-prv="${r.id}">Register &amp; payslips</button> <button class="btn danger small" data-prdel="${r.id}">Delete</button></span>` }],
+    d.runs, { empty: 'No payroll yet. Click Run payroll to compute and post a month.' }) +
+    `<div class="card-head" style="margin-top:22px"><h2 style="margin:0">Annual summary for BIR Form 2316 and the alphalist</h2><select id="pyY" style="width:auto">${[YEAR - 2, YEAR - 1, YEAR].map((y) => `<option${y === payYear ? ' selected' : ''}>${y}</option>`).join('')}</select></div>` +
+    table([{ t: 'Employee', f: (x) => `<b>${esc(x.name)}</b>${x.mwe ? ' <span class="pill blue">MWE</span>' : ''}` }, { t: 'TIN', f: (x) => esc(x.tin || '') }, { t: 'Months', n: 1, f: (x) => x.months },
+      { t: 'Gross compensation', n: 1, f: (x) => peso(x.gross) }, { t: 'Non-taxable', n: 1, f: (x) => peso(x.gross - x.taxable) }, { t: 'Taxable', n: 1, f: (x) => peso(x.taxable) }, { t: 'Tax withheld', n: 1, f: (x) => peso(x.tax) }],
+    sm.rows, { empty: `No payroll runs in ${sm.year}.` }) +
+    `<p class="muted" style="margin-top:12px">Payroll is monthly. Contributions follow the 2025 SSS table, PhilHealth 5% and Pag-IBIG; withholding follows the BIR monthly table (RR 11-2018), and minimum wage earners are exempt. Each run posts one entry to the Cash Disbursements Book: Salaries and Wages plus the employer share, against contributions payable, withholding tax payable and the cash account. ${c && c.has_employees ? 'The runs fill in BIR Form 1601-C in the Filing Center.' : 'Tick "Has employees" in the client profile to get the 1601-C deadlines.'} The annual summary leaves out 13th month pay and other benefits paid outside payroll: add those when preparing 2316.</p>`);
+  Q('#pyY').onchange = (e) => { payYear = Number(e.target.value); render(); };
+  Q('#emAdd').onclick = () => openForm({ title: 'Add employee', fields: EMP_FIELDS, submit: 'Add employee', onSubmit: async (v) => { await api('POST', C('/employees'), v); render(); toast('Employee added'); } });
+  QA('[data-emed]').forEach((b) => (b.onclick = () => {
+    const e = d.employees.find((x) => x.id === Number(b.dataset.emed));
+    openForm({ title: 'Edit employee', fields: EMP_FIELDS.concat([{ k: 'active', label: 'Active (included in payroll runs)', type: 'checkbox', full: true }]), values: Object.assign({}, e, { mwe: !!e.mwe, active: !!e.active }),
+      onSubmit: async (v) => { await api('PUT', C('/employees/' + e.id), v); render(); toast('Saved'); } });
+  }));
+  QA('[data-emdel]').forEach((b) => (b.onclick = () => ask('Remove this employee?', async () => { await api('DELETE', C('/employees/' + b.dataset.emdel)); render(); })));
+  QA('[data-prdel]').forEach((b) => (b.onclick = () => ask('Delete this payroll run and its journal entry?', async () => { await api('DELETE', C('/payroll/runs/' + b.dataset.prdel)); render(); toast('Payroll run deleted'); })));
+  QA('[data-prv]').forEach((b) => (b.onclick = () => viewPayrun(Number(b.dataset.prv))));
+  Q('#prRun').onclick = () => runPayroll(d);
+};
+function runPayroll(d) {
+  const act = d.employees.filter((e) => e.active);
+  if (!act.length) return toast('Add an employee first');
+  let month = d.runs[0] ? nextYm(d.runs[0].period) : ym(today());
+  if (month > ym(today())) month = ym(today());
+  const box = modal(`<form><h2>Run payroll</h2><div class="grid"><label>Month<input type="month" name="period" value="${month}" required></label><label>Pay date<input type="date" name="pay_date" value="${ymEnd(month)}" required></label>
+      <label class="full">Paid from<select name="cash">${cashOpts().map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join('')}</select></label></div>
+    <p class="muted">Enter overtime and absences for the month, if any. Basic pay and allowances come from each employee's record.</p>
+    <div class="tw"><table><thead><tr><th>Employee</th><th class="n">Monthly basic</th><th class="n">Overtime pay</th><th class="n">Absences / undertime</th></tr></thead><tbody>${act.map((e) => `<tr><td><b>${esc(e.name)}</b>${e.mwe ? ' <span class="pill blue">MWE</span>' : ''}</td><td class="n">${peso(e.monthly_basic)}</td>
+      <td class="n"><input class="numin" type="number" step="any" min="0" data-ot="${e.id}" placeholder="0.00"></td><td class="n"><input class="numin" type="number" step="any" min="0" data-ab="${e.id}" placeholder="0.00"></td></tr>`).join('')}</tbody></table></div>
+    <div class="err"></div><div class="actions"><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn">Compute and post</button></div></form>`, true);
+  const form = Q('form', box);
+  form.period.onchange = () => { if (form.period.value) form.pay_date.value = ymEnd(form.period.value); };
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const btn = Q('button.btn:not(.ghost)', form); btn.disabled = true;
+    try {
+      const items = act.map((x) => ({ employee_id: x.id, overtime: Number(Q(`[data-ot="${x.id}"]`, form).value) || 0, absences: Number(Q(`[data-ab="${x.id}"]`, form).value) || 0 }));
+      const r = await api('POST', C('/payroll/run'), { period: form.period.value, pay_date: form.pay_date.value, cash_account_id: form.cash.value, items });
+      closeModal(); await render(); toast(`Payroll posted: net pay ₱${peso(r.net)} for ${r.employees} employee(s)`); viewPayrun(r.id);
+    } catch (err) { Q('.err', form).textContent = err.message; }
+    btn.disabled = false;
+  };
+}
+async function viewPayrun(id) {
+  const r = await api('GET', C('/payroll/runs/' + id)), c = client(), s = r.slips;
+  const tot = (k) => s.reduce((a, x) => a + x[k], 0);
+  const cols = [['basic', 'Basic'], ['overtime', 'Overtime'], ['allowance', 'Allowance'], ['absences', 'Absences'], ['gross', 'Gross'], ['sss_ee', 'SSS'], ['ph_ee', 'PhilHealth'], ['hdmf_ee', 'Pag-IBIG'], ['tax', 'Tax'], ['net', 'Net pay']];
+  const register = () => {
+    const b = modal(`<h2>Payroll register · ${esc(ymName(r.period))}</h2><p class="muted">${esc(c.name)} · pay date ${esc(r.pay_date)} · ${s.length} employee(s)</p>
+      <div class="tw reg"><table><thead><tr><th>Employee</th>${cols.map(([, t]) => `<th class="n">${t}</th>`).join('')}</tr></thead><tbody>
+      ${s.map((x) => `<tr><td><b>${esc(x.name)}</b>${x.mwe ? ' <span class="pill blue">MWE</span>' : ''}</td>${cols.map(([k]) => `<td class="n">${k === 'net' ? `<b>${peso(x[k])}</b>` : pesoZ(x[k])}</td>`).join('')}</tr>`).join('')}
+      <tr class="tot"><td><b>Total</b></td>${cols.map(([k]) => `<td class="n"><b>${peso(tot(k))}</b></td>`).join('')}</tr></tbody></table></div>
+      <p class="muted">Employer share: SSS ${peso(tot('sss_er'))} · PhilHealth ${peso(tot('ph_er'))} · Pag-IBIG ${peso(tot('hdmf_er'))}. Remit employee and employer shares to each agency.</p>
+      <div class="actions"><button class="btn ghost" data-close>Close</button><button class="btn ghost" id="prSlips">Payslips</button><button class="btn" id="prPrint">Print register</button></div>`, 'x');
+    Q('#prPrint', b).onclick = printModal; Q('#prSlips', b).onclick = slips;
+  };
+  const row = (l, v, cls) => (v ? `<tr${cls ? ` class="${cls}"` : ''}><td>${l}</td><td class="n">${peso(v)}</td></tr>` : '');
+  const slips = () => {
+    const b = modal(`<h2 class="noprint">Payslips · ${esc(ymName(r.period))}</h2><div class="slips">${s.map((x) => `<div class="slip"><div class="slip-h"><b>${esc(c.name)}</b><span>Payslip · ${esc(ymName(r.period))}</span></div>
+      <div class="slip-who"><b>${esc(x.name)}</b>${x.position ? ' · ' + esc(x.position) : ''}${x.tin ? ' · TIN ' + esc(x.tin) : ''}</div>
+      <table>${row('Basic pay', x.basic)}${row('Overtime pay', x.overtime)}${row('Non-taxable allowance', x.allowance)}${x.absences ? `<tr><td>Less: absences / undertime</td><td class="n">(${peso(x.absences)})</td></tr>` : ''}<tr class="t"><td>Gross pay</td><td class="n">${peso(x.gross)}</td></tr>
+      ${row('SSS', x.sss_ee)}${row('PhilHealth', x.ph_ee)}${row('Pag-IBIG', x.hdmf_ee)}${row('Withholding tax', x.tax)}<tr class="t big"><td>Net pay</td><td class="n">₱${peso(x.net)}</td></tr></table>
+      <div class="slip-f">Pay date ${esc(r.pay_date)} · Received by: ____________________</div></div>`).join('')}</div>
+      <div class="actions"><button class="btn ghost" id="prBack">Back</button><button class="btn" id="prPrint2">Print payslips</button></div>`, true);
+    Q('#prPrint2', b).onclick = printModal; Q('#prBack', b).onclick = register;
+  };
+  register();
+}
+
+/* fixed assets */
+const lifeTxt = (m) => (m % 12 === 0 ? `${m / 12} yr${m === 12 ? '' : 's'}` : `${m} mos`);
+VIEWS['c/assets'] = async () => {
+  const d = await api('GET', C('/assets')), sum = (k, rows = d.assets) => rows.reduce((a, x) => a + x[k], 0), live = d.assets.filter((a) => a.status !== 'disposed');
+  const due = sum('due_now');
+  const FIELDS = [{ k: 'name', label: 'Asset', req: true, full: true }, { k: 'category', label: 'Category', type: 'select', options: d.categories.map((x) => [x, x]) }, { k: 'acquired', label: 'Date acquired', type: 'date', req: true, def: today() },
+    { k: 'cost', label: 'Cost', type: 'number', req: true }, { k: 'salvage', label: 'Residual value', type: 'number', hint: 'What it is expected to be worth at the end. Often zero.' },
+    { k: 'life', label: 'Useful life in months', type: 'number', req: true, def: 60, hint: '36 = 3 years, 60 = 5 years, 120 = 10 years' }];
+  page('Fixed Assets', `<button class="btn ghost small" id="faAdd">Add asset</button><button class="btn small" id="faDep">Post depreciation</button>`,
+    quotaBar(d.quota, 'fixed assets in use for this client') +
+    `<div class="kpis">${kpi('Cost of assets in use', cur() + peso(sum('cost', live)), 'cash')}${kpi('Accumulated depreciation', cur() + peso(sum('accumulated', live)), 'out', 'a')}${kpi('Book value', cur() + peso(sum('book', live)), 'sales', 'v')}${kpi('Not yet posted', cur() + peso(due), 'clock', due ? 'r' : 'g')}</div>
+    ${due ? `<div class="info">Depreciation of ${cur()}${peso(due)} through ${esc(ymName(ym(today())))} is not posted yet. Click <b>Post depreciation</b>.</div>` : ''}` +
+    table([{ t: 'Asset', f: (a) => `<b>${esc(a.name)}</b><div class="muted small">${esc(a.category || '')}</div>` }, { t: 'Acquired', f: (a) => esc(a.acquired) }, { t: 'Cost', n: 1, f: (a) => peso(a.cost) },
+      { t: 'Life', f: (a) => lifeTxt(a.life) }, { t: 'Monthly', n: 1, f: (a) => peso(a.monthly) }, { t: 'Accumulated', n: 1, f: (a) => peso(a.accumulated) }, { t: 'Book value', n: 1, f: (a) => `<b>${peso(a.book)}</b>` },
+      { t: 'Status', f: (a) => (a.status === 'disposed' ? `<span class="pill gray">Disposed ${esc(a.disposed)}</span>` : a.status === 'full' ? '<span class="pill blue">Fully depreciated</span>' : '<span class="pill">In use</span>') },
+      { t: '', f: (a) => `<span class="acts"><button class="btn ghost small" data-fas="${a.id}">Schedule</button> <button class="btn ghost small" data-fae="${a.id}">Edit</button>${a.used ? '' : ` <button class="btn danger small" data-fad="${a.id}">Delete</button>`}</span>` }],
+    d.assets, { empty: 'No fixed assets yet. Add equipment, furniture, vehicles and other property this client uses for more than a year.' }) +
+    `<h2 style="margin-top:20px">Depreciation runs</h2>` +
+    table([{ t: 'Through', f: (r) => `<b>${esc(ymName(r.period))}</b>` }, { t: 'Assets', n: 1, f: (r) => r.items }, { t: 'Amount posted', n: 1, f: (r) => peso(r.amount) }, { t: 'Posted on', f: (r) => esc(r.created_at.slice(0, 10)) },
+      { t: '', f: (r) => (r.id === d.runs[0].id ? `<button class="btn danger small" data-fau="${r.id}">Undo</button>` : '') }], d.runs, { empty: 'None yet.' }) +
+    `<p class="muted" style="margin-top:12px">Straight-line, by month: the month an asset is acquired counts as a full month. Each run posts Depreciation Expense against Accumulated Depreciation, dated the last day of the month, and catches up any month that was skipped. Record the purchase of the asset itself as a purchase or a journal entry, and any gain or loss on disposal as a journal entry.</p>`);
+  Q('#faAdd').onclick = () => openForm({ title: 'Add fixed asset', fields: FIELDS, submit: 'Add asset', onSubmit: async (v) => { await api('POST', C('/assets'), v); render(); toast('Asset added'); } });
+  QA('[data-fae]').forEach((b) => (b.onclick = () => {
+    const a = d.assets.find((x) => x.id === Number(b.dataset.fae));
+    openForm({ title: 'Edit fixed asset', fields: FIELDS.concat([{ k: 'disposed', label: 'Date disposed or sold', type: 'date', full: true, hint: 'Leave blank while the asset is in use. Depreciation stops after this month.' }]), values: a,
+      onSubmit: async (v) => { await api('PUT', C('/assets/' + a.id), v); render(); toast('Saved'); } });
+  }));
+  QA('[data-fad]').forEach((b) => (b.onclick = () => ask('Delete this asset?', async () => { await api('DELETE', C('/assets/' + b.dataset.fad)); render(); })));
+  QA('[data-fau]').forEach((b) => (b.onclick = () => ask('Undo this depreciation run and delete its journal entry?', async () => { await api('DELETE', C('/depreciation/' + b.dataset.fau)); render(); toast('Depreciation run undone'); })));
+  QA('[data-fas]').forEach((b) => (b.onclick = async () => {
+    const s = await api('GET', C(`/assets/${b.dataset.fas}/schedule`));
+    modal(`<h2>${esc(s.asset.name)}</h2><p class="muted">Cost ${cur()}${peso(s.asset.cost)} · residual ${cur()}${peso(s.asset.salvage)} · ${lifeTxt(s.asset.life)} from ${esc(s.asset.acquired)} · posted so far ${cur()}${peso(s.posted)}</p>` +
+      table([{ t: 'Year', f: (x) => x.year }, { t: 'Depreciation', n: 1, f: (x) => peso(x.expense) }, { t: 'Accumulated', n: 1, f: (x) => peso(x.accumulated) }, { t: 'Book value at year end', n: 1, f: (x) => peso(x.book) }], s.rows) +
+      `<div class="actions"><button class="btn ghost" data-close>Close</button><button class="btn" id="faPr">Print</button></div>`);
+    Q('#faPr').onclick = printModal;
+  }));
+  Q('#faDep').onclick = () => {
+    let m = d.runs[0] ? nextYm(d.runs[0].period) : ym(today());
+    if (m > ym(today())) m = ym(today());
+    openForm({ title: 'Post depreciation', fields: [{ k: 'period', label: 'Post depreciation through the month of', type: 'month', req: true, full: true, hint: 'Months skipped since the last run are caught up in this run.' }], values: { period: m }, submit: 'Post',
+      onSubmit: async (v) => { const r = await api('POST', C('/depreciation'), v); render(); toast(`Posted ${cur()}${peso(r.amount)} for ${r.assets} asset(s)`); } });
+  };
+};
+
+/* work tracker */
+const workSel = { show: 'open', client: '' };
+const TASK_ST = { todo: 'To do', doing: 'In progress', done: 'Done' }, TASK_RP = { none: 'Does not repeat', monthly: 'Every month', quarterly: 'Every quarter' };
+VIEWS.work = async () => {
+  const d = await api('GET', '/api/tasks'), t = today(), me = S.me.user.id;
+  let rows = d.tasks.filter((x) => (workSel.show === 'done' ? x.status === 'done' : workSel.show === 'all' ? true : x.status !== 'done'));
+  if (workSel.show === 'mine') rows = rows.filter((x) => x.assignee === me);
+  if (workSel.client) rows = rows.filter((x) => String(x.client_id || '') === workSel.client);
+  const open = d.tasks.filter((x) => x.status !== 'done');
+  const fields = [{ k: 'title', label: 'Task', req: true, full: true }, { k: 'client_id', label: 'Client', type: 'select', options: [['', 'No client (firm task)']].concat(S.clients.map((c) => [c.id, c.name])) },
+    { k: 'assignee', label: 'Assigned to', type: 'select', options: [['', 'Unassigned']].concat(d.users.map((u) => [u.id, u.name])) }, { k: 'due', label: 'Due date', type: 'date' },
+    { k: 'repeat', label: 'Repeats', type: 'select', options: Object.entries(TASK_RP), hint: 'When a repeating task is done, the next one is added.' }, { k: 'status', label: 'Status', type: 'select', options: Object.entries(TASK_ST) },
+    { k: 'notes', label: 'Notes', type: 'textarea', full: true }];
+  page('Work Tracker', `<select id="wkShow">${[['open', 'Open tasks'], ['mine', 'Assigned to me'], ['done', 'Done (last 90 days)'], ['all', 'All']].map(([v, l]) => `<option value="${v}"${v === workSel.show ? ' selected' : ''}>${l}</option>`).join('')}</select>
+    <select id="wkC"><option value="">All clients</option>${S.clients.map((c) => `<option value="${c.id}"${String(c.id) === workSel.client ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
+    <button class="btn ghost small" id="wkList">Month-end checklist</button><button class="btn small" id="wkAdd">Add task</button>`,
+    quotaBar(d.quota, 'open tasks') +
+    `<div class="kpis">${kpi('Open tasks', open.length, 'star')}${kpi('Overdue', open.filter((x) => x.due && x.due < t).length, 'alert', open.some((x) => x.due && x.due < t) ? 'r' : 'g')}${kpi('Due within 7 days', open.filter((x) => x.due && x.due >= t && (new Date(x.due) - new Date(t)) / 864e5 <= 7).length, 'clock', 'a')}${kpi('Assigned to me', open.filter((x) => x.assignee === me).length, ICONS.team, 'v')}</div>` +
+    table([{ t: '', f: (x) => `<input type="checkbox" data-wdone="${x.id}"${x.status === 'done' ? ' checked' : ''} title="Mark done">` },
+      { t: 'Task', f: (x) => `<b${x.status === 'done' ? ' class="strike"' : ''}>${esc(x.title)}</b>${x.repeat !== 'none' ? ` <span class="pill gray">${esc(TASK_RP[x.repeat])}</span>` : ''}${x.notes ? `<div class="muted small">${esc(x.notes)}</div>` : ''}` },
+      { t: 'Client', f: (x) => esc(x.client || '—') }, { t: 'Assigned to', f: (x) => esc(x.assignee_name || '—') },
+      { t: 'Due', f: (x) => (x.due ? `${esc(x.due)} ${x.status === 'done' ? '<span class="pill">Done</span>' : dueTag(x.due)}` : '<span class="muted">—</span>') },
+      { t: 'Status', f: (x) => `<select data-wst="${x.id}">${Object.entries(TASK_ST).map(([v, l]) => `<option value="${v}"${v === x.status ? ' selected' : ''}>${l}</option>`).join('')}</select>` },
+      { t: '', f: (x) => `<span class="acts"><button class="btn ghost small" data-wed="${x.id}">Edit</button> <button class="btn danger small" data-wdel="${x.id}">Delete</button></span>` }],
+    rows, { empty: workSel.show === 'done' ? 'No tasks done in the last 90 days.' : 'Nothing to do here. Add a task, or a month-end checklist for a client.' }) +
+    `<p class="muted" style="margin-top:12px">Use the Work Tracker for the firm's own to-do list: documents to collect, books to close, returns to prepare. BIR due dates are on the <a href="#/deadlines">Deadlines</a> page. Done tasks stay visible for 90 days.</p>`);
+  Q('#wkShow').onchange = (e) => { workSel.show = e.target.value; render(); };
+  Q('#wkC').onchange = (e) => { workSel.client = e.target.value; render(); };
+  Q('#wkAdd').onclick = () => openForm({ title: 'Add task', fields, values: { client_id: workSel.client, assignee: me, repeat: 'none', status: 'todo' }, submit: 'Add task', onSubmit: async (v) => { await api('POST', '/api/tasks', v); render(); toast('Task added'); } });
+  const setTask = async (id, body) => { try { const r = await api('PUT', '/api/tasks/' + id, body); render(); if (r.next) toast('Done. The next one is added.'); } catch (err) { toast(err.message); render(); } };
+  QA('[data-wdone]').forEach((b) => (b.onchange = () => setTask(b.dataset.wdone, { status: b.checked ? 'done' : 'todo' })));
+  QA('[data-wst]').forEach((b) => (b.onchange = () => setTask(b.dataset.wst, { status: b.value })));
+  QA('[data-wed]').forEach((b) => (b.onclick = () => {
+    const x = d.tasks.find((y) => y.id === Number(b.dataset.wed));
+    openForm({ title: 'Edit task', fields, values: Object.assign({}, x, { client_id: x.client_id || '', assignee: x.assignee || '' }),
+      onSubmit: async (v) => { const r = await api('PUT', '/api/tasks/' + x.id, v); render(); toast(r.next ? 'Saved. The next one is added.' : 'Saved'); } });
+  }));
+  QA('[data-wdel]').forEach((b) => (b.onclick = () => ask('Delete this task?', async () => { await api('DELETE', '/api/tasks/' + b.dataset.wdel); render(); })));
+  Q('#wkList').onclick = () => {
+    if (!S.clients.length) return toast('Add a client first');
+    openForm({ title: 'Month-end checklist', fields: [{ k: 'client_id', label: 'Client', type: 'select', req: true, options: S.clients.map((c) => [c.id, c.name]) }, { k: 'month', label: 'Month to close', type: 'month', req: true },
+      { k: 'assignee', label: 'Assign to', type: 'select', options: [['', 'Unassigned']].concat(d.users.map((u) => [u.id, u.name])) }],
+    values: { client_id: workSel.client || S.cid, month: ym(today()), assignee: me }, submit: 'Add checklist',
+    onSubmit: async (v) => { const r = await api('POST', '/api/tasks/checklist', v); render(); toast(`${r.added} tasks added`); } });
+  };
+};
+
+/* client billing: the firm's statements of account for its own fees */
+VIEWS.fees = async () => {
+  const d = await api('GET', '/api/fees'), t = today();
+  const st = (b) => (b.paid_at ? `<span class="pill">Paid ${esc(b.paid_at)}</span>` : b.due && b.due < t ? '<span class="pill red">Overdue</span>' : '<span class="pill amber">Unpaid</span>');
+  page('Client Billing', `<button class="btn small" id="feNew">New billing statement</button>`,
+    quotaBar(d.quota, 'billing statements this month') +
+    `<div class="kpis">${kpi('Unpaid', '₱' + peso(d.summary.unpaid) + ` <small>${d.summary.unpaid_count} statement(s)</small>`, 'alert', d.summary.unpaid ? 'a' : 'g')}${kpi('Billed this month', '₱' + peso(d.summary.billed_month), 'sales')}${kpi('Collected this month', '₱' + peso(d.summary.collected_month), 'in', 'v')}</div>` +
+    table([{ t: 'No.', f: (b) => `<b>${esc(b.no)}</b>` }, { t: 'Date', f: (b) => esc(b.date) }, { t: 'Client', f: (b) => esc(b.client) }, { t: 'Due', f: (b) => esc(b.due || '') },
+      { t: 'Amount due', n: 1, f: (b) => `<b>${peso(b.total)}</b>` }, { t: 'Status', f: st },
+      { t: '', f: (b) => `<span class="acts"><button class="btn ghost small" data-fev="${b.id}">View</button> ${b.paid_at ? `<button class="btn ghost small" data-feu="${b.id}">Mark unpaid</button>` : `<button class="btn small" data-fep="${b.id}">Mark paid</button>`} <button class="btn danger small" data-fed="${b.id}">Delete</button></span>` }],
+    d.bills, { empty: 'No billing statements yet. Bill your clients for retainers, bookkeeping and tax filing fees.' }) +
+    `<p class="muted" style="margin-top:12px">These are your firm's own statements of account to clients. They are not recorded in any client's books. Statements are numbered SOA-year-0001 for each year.</p>`);
+  const find = (id) => d.bills.find((b) => b.id === Number(id));
+  Q('#feNew').onclick = () => newBill(d);
+  QA('[data-fev]').forEach((b) => (b.onclick = () => showBill(find(b.dataset.fev), d.firm)));
+  QA('[data-fep]').forEach((b) => (b.onclick = () => openForm({ title: 'Mark as paid', fields: [{ k: 'paid_at', label: 'Date paid', type: 'date', req: true, def: today() }, { k: 'paid_ref', label: 'Reference (OR no., GCash ref, check no.)' }], submit: 'Mark paid',
+    onSubmit: async (v) => { await api('PUT', '/api/fees/' + b.dataset.fep, Object.assign(v, { paid: true })); render(); toast('Marked paid'); } })));
+  QA('[data-feu]').forEach((b) => (b.onclick = () => ask('Mark this statement as unpaid?', async () => { await api('PUT', '/api/fees/' + b.dataset.feu, { paid: false }); render(); })));
+  QA('[data-fed]').forEach((b) => (b.onclick = () => ask('Delete this billing statement?', async () => { await api('DELETE', '/api/fees/' + b.dataset.fed); render(); })));
+};
+function newBill(d) {
+  if (!S.clients.length) return toast('Add a client first');
+  const due = new Date(); due.setDate(due.getDate() + 15);
+  const line = () => `<div class="bl-row"><input name="desc" placeholder="e.g. Monthly bookkeeping and tax filing (${esc(ymName(ym(today())))})"><input name="amt" class="numin" type="number" step="any" min="0" placeholder="0.00"></div>`;
+  const box = modal(`<form class="bill"><h2>New billing statement</h2><div class="grid"><label class="full">Client<select name="client" required>${S.clients.map((c) => `<option value="${c.id}"${c.id === S.cid ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>
+      <label>Statement date<input type="date" name="date" value="${today()}" required></label><label>Due date<input type="date" name="due" value="${due.toLocaleDateString('en-CA')}"></label></div>
+    <div class="bl-head"><span>Description</span><span>Amount</span></div><div id="blRows">${line()}${line()}</div><button type="button" class="btn ghost small" id="blAdd">Add line</button>
+    <div class="grid" style="margin-top:12px"><label class="check"><input type="checkbox" name="vat"> Add 12% VAT (VAT-registered firm)</label>
+      <label>Client withholds tax<select name="ewt">${[[0, 'None'], [5, '5% (individual professional, gross up to ₱3M)'], [10, '10% (individual professional, over ₱3M)'], [15, '15% (juridical professional)'], [2, '2%'], [1, '1%']].map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select></label>
+      <label class="full">Note on the statement<textarea name="note" rows="2" placeholder="e.g. Please pay by bank transfer to ..."></textarea></label></div>
+    <div class="bl-tot" id="blTot"></div>
+    <div class="err"></div><div class="actions"><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn">Create statement</button></div></form>`, true);
+  const form = Q('form', box);
+  const lines = () => QA('.bl-row', form).map((r) => ({ desc: Q('[name=desc]', r).value.trim(), amount: Number(Q('[name=amt]', r).value) || 0 })).filter((l) => l.desc || l.amount);
+  const totals = () => {
+    const sub = lines().reduce((a, l) => a + Math.round(l.amount * 100), 0), vat = form.vat.checked ? Math.round(sub * 0.12) : 0, ewt = Math.round(sub * Number(form.ewt.value) / 100);
+    Q('#blTot', form).innerHTML = `<span>Subtotal <b>₱${peso(sub / 100)}</b></span>${vat ? `<span>VAT <b>₱${peso(vat / 100)}</b></span>` : ''}${ewt ? `<span>Less withholding <b>(₱${peso(ewt / 100)})</b></span>` : ''}<span class="due">Amount due <b>₱${peso((sub + vat - ewt) / 100)}</b></span>`;
+  };
+  form.oninput = totals; form.onchange = totals;
+  Q('#blAdd', form).onclick = () => { Q('#blRows', form).insertAdjacentHTML('beforeend', line()); };
+  totals();
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const btn = Q('button.btn:not(.ghost)', form); btn.disabled = true;
+    try {
+      const r = await api('POST', '/api/fees', { client_id: form.client.value, date: form.date.value, due: form.due.value, items: lines(), vat: form.vat.checked, ewt_rate: Number(form.ewt.value), note: form.note.value });
+      closeModal(); await render(); toast(`${r.no} created`);
+      const fresh = await api('GET', '/api/fees'); const bill = fresh.bills.find((b) => b.id === r.id); if (bill) showBill(bill, fresh.firm);
+    } catch (err) { Q('.err', form).textContent = err.message; }
+    btn.disabled = false;
+  };
+}
+function showBill(b, firmName) {
+  const box = modal(`<div class="soa"><div class="soa-h"><div><div class="soa-firm">${esc(firmName)}</div><div class="muted">Statement of Account</div></div><div class="soa-no"><b>${esc(b.no)}</b><div class="muted">${esc(b.date)}</div></div></div>
+    <div class="soa-to"><span class="muted">Bill to</span><b>${esc(b.client)}</b>${b.due ? `<span class="muted">Due on or before <b>${esc(b.due)}</b></span>` : ''}</div>
+    <table class="soa-t"><thead><tr><th>Description</th><th class="n">Amount</th></tr></thead><tbody>${b.items.map((i) => `<tr><td>${esc(i.desc)}</td><td class="n">${peso(i.amount)}</td></tr>`).join('')}</tbody>
+    <tfoot><tr><td>Subtotal</td><td class="n">${peso(b.subtotal)}</td></tr>${b.vat ? `<tr><td>VAT (12%)</td><td class="n">${peso(b.vat)}</td></tr>` : ''}${b.ewt ? `<tr><td>Less: creditable withholding tax (${b.ewt_rate}%)</td><td class="n">(${peso(b.ewt)})</td></tr>` : ''}
+    <tr class="due"><td>Amount due</td><td class="n">₱${peso(b.total)}</td></tr></tfoot></table>
+    ${b.ewt ? '<p class="muted small">Please send BIR Form 2307 for the tax withheld.</p>' : ''}${b.note ? `<p class="soa-note">${esc(b.note)}</p>` : ''}
+    ${b.paid_at ? `<p><span class="pill">Paid ${esc(b.paid_at)}${b.paid_ref ? ' · ref ' + esc(b.paid_ref) : ''}</span></p>` : ''}</div>
+    <div class="actions"><button class="btn ghost" data-close>Close</button><button class="btn" id="soaPr">Print</button></div>`, true);
+  Q('#soaPr', box).onclick = printModal;
+}
 
 /* ---------- client: journal & books ---------- */
 const BOOKS = { '': 'All entries', GJ: 'General Journal', SJ: 'Sales Journal', PJ: 'Purchase Journal', CRB: 'Cash Receipts Book', CDB: 'Cash Disbursements Book' };
@@ -867,7 +1137,8 @@ const HELP = [
     ['What is in the International tab?', '<a href="#/intl">International Tools</a> has a VAT / GST calculator with rates for 23 countries, currency conversion with foreign exchange gain or loss, an income tax calculator where you enter the brackets, withholding on payments to foreign suppliers, and a depreciation schedule.'],
   ]],
   ['Plans, billing and team', [
-    ['What does the Free plan include?', 'Three clients, one user and 30 transactions a month, with all calculators, books, reports and tax summaries. DAT files, 2307 certificates, SLSP, CSV export, CSV import and bank reconciliation need Pro or Firm.'],
+    ['What does the Free plan include?', 'Three clients, one user and 30 transactions a month, with all calculators, books, reports and tax summaries. DAT files, 2307 certificates, SLSP, CSV export, CSV import and bank reconciliation need Pro or Firm. The Pro tools (Payroll, Fixed Assets, Work Tracker and Client Billing) can be tried on Free with a small limit.'],
+    ['What are the Pro tools, and what are their limits?', 'Tools marked with the gold <b>PRO</b> tag. <b>Payroll</b> computes SSS, PhilHealth, Pag-IBIG and withholding tax every month, prints payslips, posts the entry and fills in 1601-C. <b>Fixed Assets</b> keeps the asset register and posts monthly depreciation. <b>Work Tracker</b> is the firm\'s to-do list across clients, with a month-end checklist. <b>Client Billing</b> makes statements of account for your own fees. Limits: Free trial 2 employees and 3 assets per client, 10 open tasks, 3 statements a month. Pro 25 employees and 100 assets per client, 300 open tasks, 100 statements a month. Firm has no limit. Each page shows how much is used.'],
     ['Who can see my data, and can I get a copy or delete it?', 'Only the users of your firm can see your clients and books. The firm admin can download a full copy or delete the firm account under <a href="#/team">Team</a>. Details are in the <a href="/privacy.html" target="_blank">Privacy Policy</a> and the <a href="/terms.html" target="_blank">Terms of Service</a>.'],
     ['How do I stop a filed period from changing?', 'Open <b>Journal &amp; Books</b> and set the <b>Books lock</b> date, for example the last day of the quarter you just filed. Entries dated on or before that date can no longer be added or deleted until a firm admin unlocks it.'],
     ['Where can I see who changed what?', 'The firm admin can open <a href="#/activity">Activity Log</a>. It lists every change with the user, the client and the time.'],
@@ -955,7 +1226,7 @@ VIEWS.billing = async () => {
     } catch (err) { toast(err.message); }
   }
   const b = await api('GET', '/api/billing'), me = S.me, pending = b.payments.find((p) => p.status === 'pending');
-  const feat = { free: ['3 clients', '1 user', '30 transactions / month', 'All BIR calculators', 'Books, statements, tax summaries'], pro: ['10 clients', '3 users', 'Unlimited transactions', '2307 certificates', 'SLSP and CSV exports', 'CSV import of sales and expenses', 'Bank reconciliation'], firm: ['Unlimited clients', '15 users', 'Unlimited transactions', 'Everything in Pro', 'Pay yearly, get 2 months free'] };
+  const feat = { free: ['3 clients', '1 user', '30 transactions / month', 'All BIR calculators', 'Books, statements, tax summaries', 'Free trial of the Pro tools'], pro: ['10 clients', '3 users', 'Unlimited transactions', '2307 certificates', 'SLSP and CSV exports', 'CSV import of sales and expenses', 'Bank reconciliation', 'Payroll: 25 employees per client', 'Fixed assets: 100 per client', 'Work Tracker: 300 open tasks', 'Client Billing: 100 statements / month'], firm: ['Unlimited clients', '15 users', 'Unlimited transactions', 'Everything in Pro', 'No limit on the Pro tools', 'Pay yearly, get 2 months free'] };
   page('Plan & Billing', '', `<div class="info">Current plan: <b>${esc(me.firm.plan_name)}</b>${me.firm.plan_expires ? ` · active until ${esc(me.firm.plan_expires)}` : ''} · ${me.usage.clients} client(s), ${me.usage.users} user(s), ${me.usage.tx} transaction(s) this month</div>
     ${pending ? `<div class="note">Your payment for <b>${esc(b.plans[pending.plan].name)}</b> (ref ${esc(pending.ref_no)}) is waiting for confirmation. Your plan activates once it is verified.</div>` : ''}
     <div class="plans" style="margin:0 0 20px">${Object.entries(b.plans).map(([k, p]) => `<div class="plan${k === 'pro' ? ' hot' : ''}"><h3>${p.name}</h3><div class="price">₱${p.price.toLocaleString()}${p.price ? '<small>/month</small>' : ''}</div><ul>${feat[k].map((x) => `<li>${x}</li>`).join('')}</ul>

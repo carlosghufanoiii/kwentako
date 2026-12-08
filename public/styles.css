@@ -286,3 +286,38 @@ tr.sub td:first-child{padding-left:30px}
 
 .frame video{display:block;width:100%;height:auto;aspect-ratio:16/9;background:#07241c}
 .preview .sec-title{margin-top:26px}.vid-note{margin:14px 0 0;font-size:13px}
+
+/* Pro tools: the PRO tag, plan limit bar, payslips, statements of account */
+.pro-tag{display:inline-flex;align-items:center;gap:3px;padding:1px 6px 1px 4px;border-radius:99px;font-size:9px;font-weight:800;letter-spacing:.07em;line-height:1.55;background:linear-gradient(135deg,#f7a928,#ffd978);color:#3f2a00;vertical-align:middle;white-space:nowrap;box-shadow:0 1px 2px rgba(120,80,0,.25);flex-shrink:0}
+.pro-tag svg{width:9px;height:9px;fill:currentColor;stroke:none}
+.pro-tag.big{font-size:10.5px;padding:2px 9px 2px 6px;margin-left:10px;vertical-align:5px}.pro-tag.big svg{width:11px;height:11px}
+#side a .nl{flex:1;min-width:0}#side a .pro-tag{opacity:.92}#side a.on .pro-tag{opacity:1}
+.quota{display:flex;align-items:center;gap:12px;flex-wrap:wrap;background:linear-gradient(90deg,color-mix(in srgb,var(--gold) 15%,var(--surface)),var(--surface) 70%);border:1px solid color-mix(in srgb,var(--gold) 45%,var(--line));border-radius:12px;padding:10px 14px;margin:0 0 16px;font-size:13px}
+.quota .grow{flex:1;min-width:220px}
+.quota .qm{width:120px;height:6px;border-radius:9px;background:var(--surface-3);overflow:hidden}.quota .qm i{display:block;height:100%;background:linear-gradient(90deg,#f7a928,#ffd978);border-radius:9px}
+.quota.full{border-color:color-mix(in srgb,var(--red) 40%,var(--line))}.quota.full .qm i{background:var(--red)}
+.muted.small,.small.muted{font-size:12px;margin-top:2px}.strike{text-decoration:line-through;opacity:.6}
+input.numin{width:120px;text-align:right}
+tr.tot td{background:var(--surface-3)}
+.slips{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px}
+.slip{border:1px solid var(--line);border-radius:12px;padding:14px 16px;break-inside:avoid;page-break-inside:avoid;font-size:12.5px;background:var(--surface)}
+.slip-h{display:flex;justify-content:space-between;gap:10px;border-bottom:2px solid var(--brand);padding-bottom:6px;margin-bottom:8px}.slip-h span{color:var(--muted);font-weight:600}
+.slip-who{margin-bottom:8px}.slip table{width:100%;border-collapse:collapse}.slip td{padding:2px 0}.slip td.n{text-align:right;font-variant-numeric:tabular-nums}
+.slip tr.t td{border-top:1px solid var(--line);font-weight:700;padding-top:4px}.slip tr.big td{font-size:14px;color:var(--brand-ink)}
+.slip-f{margin-top:10px;color:var(--muted);font-size:11.5px}
+.bl-head{display:grid;grid-template-columns:1fr 130px;gap:8px;font-size:12px;font-weight:700;color:var(--muted);margin:10px 0 4px}
+.bl-row{display:grid;grid-template-columns:1fr 130px;gap:8px;margin-bottom:6px}.bl-row input.numin{width:100%}
+.bl-tot{display:flex;flex-wrap:wrap;gap:8px 18px;justify-content:flex-end;align-items:baseline;margin-top:10px;font-size:13px;color:var(--muted)}.bl-tot b{color:var(--ink)}.bl-tot .due{font-size:15px;color:var(--ink)}
+.soa{padding:4px 2px}.soa-h{display:flex;justify-content:space-between;gap:16px;border-bottom:3px solid var(--brand);padding-bottom:12px;margin-bottom:14px}
+.soa-firm{font-size:20px;font-weight:800;letter-spacing:-.02em}.soa-no{text-align:right}
+.soa-to{display:flex;flex-direction:column;gap:2px;margin-bottom:14px}.soa-to b{font-size:16px}
+.soa-t{width:100%;border-collapse:collapse;font-size:13.5px}.soa-t th{text-align:left;border-bottom:1px solid var(--line);padding:7px 4px;font-size:12px;color:var(--muted)}.soa-t td{padding:7px 4px;border-bottom:1px solid var(--line-2,var(--line))}
+.soa-t .n{text-align:right;font-variant-numeric:tabular-nums}.soa-t tfoot td{border-bottom:0;padding:4px}.soa-t tr.due td{font-size:17px;font-weight:800;border-top:2px solid var(--ink);padding-top:8px}
+.soa-note{white-space:pre-wrap;background:var(--surface-3);border-radius:10px;padding:10px 12px;font-size:13px}
+@media print{.slips{grid-template-columns:1fr 1fr}.slip{border-color:#999}.pro-tag{display:none}}
+
+.acts{display:inline-flex;gap:6px;white-space:nowrap}
+.modal-box.wide.xw{max-width:1200px}.tw.reg th,.tw.reg td{padding:8px 9px;font-size:12.5px;white-space:nowrap}
+#side a .nl{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pro-tag.mini{font-size:8px;padding:1px 5px;letter-spacing:.06em;line-height:1.6}
+#side a .pro-tag.mini{margin-left:-7px;margin-right:-5px}

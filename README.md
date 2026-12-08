@@ -24,8 +24,12 @@ Buksan ang http://localhost:4620. **Ang unang account na mag-sign up ang nagigin
 | Users | 1 | 3 | 15 |
 | Transactions bawat buwan | 30 | Walang limit | Walang limit |
 | 2307, SLSP, CSV export | Wala | Meron | Meron |
+| Payroll: aktibong empleyado bawat client | 2 (trial) | 25 | Walang limit |
+| Fixed assets na ginagamit bawat client | 3 (trial) | 100 | Walang limit |
+| Work Tracker: bukas na task ng firm | 10 (trial) | 300 | Walang limit |
+| Client Billing: statement bawat buwan | 3 (trial) | 100 | Walang limit |
 
-Bayad na 12 buwan = singil ng 10 buwan. Ang presyo at limit ay nasa `PLANS` sa itaas ng `server.js`.
+Bayad na 12 buwan = singil ng 10 buwan. Ang presyo at limit ay nasa `PLANS` sa itaas ng `server.js` (ang limit ng Pro tools ay nasa `quota`).
 
 ### Daloy ng subscription (manual GCash)
 
@@ -81,7 +85,7 @@ Lahat ng rate at table ay nasa `public/tax.js` (TRAIN 2023+, CREATE, EOPT, RR 11
 - Calendar year lang ang income tax at compliance calendar (walang fiscal year).
 - Ang mga deadline ay regular na BIR calendar (manual/eBIRForms); walang eFPS staggered dates. Inililipat sa Lunes ang tumatapat sa Sabado o Linggo, pero hindi pa kasama ang holidays at BIR extensions.
 - Ang 2307 ay data sheet, hindi ang opisyal na BIR form layout. Walang DAT export para sa taunang Alphalist (1604-C at 1604-E); deadline lang nila ang nasa tracker.
-- Walang full payroll register (calculator lang bawat empleyado) kaya walang 1601-C worksheet, at walang inventory module.
+- Buwanan lang ang payroll (walang semi-monthly o weekly run), walang 13th month run, at walang DAT file ng alphalist. Walang inventory module.
 - Walang sariling "forgot password" sa email at walang email verification: ang firm admin o ang owner ang nagre-reset ng password.
 - Ang online payment sa Ganap ay hindi pa nasusubok sa totoong bayad; laging gumagana ang GCash reference + manual approval.
 - Isang server at isang SQLite file lang ang takbo nito (walang maraming instance). Sa cloud, kailangan ng persistent disk; tingnan ang "Pag-deploy".
@@ -150,6 +154,29 @@ Naka-lock sa Free (402 + "Upgrade needed"); bukas sa Pro at Firm. Ang mga featur
 - Ang hindi na-tick ay deposits in transit o outstanding checks. Ang bank charges at interest ay ire-record muna bilang gastos o journal entry.
 - Hindi mabubura ang entry na kasama sa tapos nang reconciliation; i-Undo muna ang reconciliation (pinakabago muna).
 - Wala pang import ng bank statement file; mano-mano ang pag-tick.
+
+## Pro tools: Payroll, Fixed Assets, Work Tracker, Client Billing
+
+May maliit na gold na **PRO** tag ang mga ito sa menu at sa pamagat ng page. Sa Free, may maliit na trial (tingnan ang talaan sa "Mga plan"); sa Pro mas mataas ang limit; sa Firm walang limit. Bawat page ay may bar na nagpapakita kung ilan na ang nagamit, at "Upgrade needed" (402) kapag lumampas. Ang mga limit ay nasa `quota` ng bawat plan sa `PLANS`.
+
+**Payroll** (Client books, para sa Philippine clients lang)
+- Listahan ng empleyado: buwanang basic, non-taxable allowance (de minimis), at kung minimum wage earner (walang withholding).
+- "Run payroll" bawat buwan: ilalagay ang overtime at absences. Kinukwenta ang SSS, PhilHealth, Pag-IBIG (employee at employer share) at withholding tax gamit ang `Tax.payroll` sa `public/tax.js`.
+- Isang journal entry bawat run sa Cash Disbursements Book: Salaries and Wages (6000) + employer share (6010) laban sa 2150, 2130 at cash. Isang run lang bawat buwan; burahin ang run para ulitin.
+- May payroll register at payslips na maipi-print, taunang summary para sa 2316/alphalist, at 1601-C worksheet sa Filing Center mula sa run ng buwang iyon.
+
+**Fixed Assets** (Client books)
+- Asset register: cost, residual value, useful life (buwan), petsa ng pagbili at ng disposal.
+- Straight-line bawat buwan; buong buwan ang buwan ng pagbili. "Post depreciation" ay isang run bawat buwan, sunod-sunod, at hinahabol ang mga buwang nalaktawan. Entry: Depreciation Expense (6090) laban sa Accumulated Depreciation (1510), petsa ay huling araw ng buwan.
+- Hindi na mababago ang cost/life ng asset na may na-post nang depreciation; i-undo muna ang mga run (pinakabago muna).
+
+**Work Tracker** (Firm)
+- To-do list ng firm sa lahat ng client: client, assigned to, due date, status, at umuulit (buwanan o quarterly). Kapag na-done ang umuulit, idinadagdag ang susunod.
+- "Month-end checklist": 5 hanggang 8 task para sa pagsasara ng buwan ng isang client (may payroll/1601-C kung may empleyado, 0619-E kung nagwi-withhold ng EWT).
+
+**Client Billing** (Firm)
+- Statement of account ng firm sa sariling professional fees: mga linya, 12% VAT kung VAT-registered, at withholding (1, 2, 5, 10 o 15%). Numero: `SOA-taon-0001`.
+- Mark paid / unpaid at buod ng unpaid, billed at collected ngayong buwan. Hindi ito ipinapasok sa books ng client.
 
 ## Compliance (Pilipinas)
 

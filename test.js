@@ -783,8 +783,127 @@ async function envCheck() {
   for (let i = 0; i < 12; i++) await H('POST', '/api/billing/voucher', { code: 'KK-ZZZZ-ZZZZ-ZZZ' + i }, vf.c);
   assert.equal((await H('POST', '/api/billing/voucher', { code: made[1] }, vf.c)).status, 429);         // guessing is slowed down
   }
-  publicServer.close();
   t('vouchers: owner-made single-use codes turn a plan on, refuse reuse, expiry and disabled codes, and cannot be guessed quickly');
+
+  // Pro tools: payroll, fixed assets, work tracker and client billing, each with a usage cap per plan
+  {
+  const Y = new Date().getFullYear(), pf = await firmOf('Payroll Pros'), pc = pf.c;
+  assert.deepEqual((await OK('GET', '/api/me', null, pc)).quota, { employees: 2, assets: 3, tasks: 10, bills: 3 });       // the free trial
+  const cid = (await OK('POST', '/api/clients', { name: 'Tindahan ni Nena', entity_type: 'individual', tax_type: 'nonvat', has_employees: true }, pc)).id;
+  const CC = (p) => `/api/c/${cid}${p}`;
+  // payroll
+  const e1 = (await OK('POST', CC('/employees'), { name: 'Ana Reyes', monthly_basic: 30000, allowance: 2000, tin: '123-456-789', position: 'Cashier' }, pc)).id;
+  const e2 = (await OK('POST', CC('/employees'), { name: 'Ben Cruz', monthly_basic: 12000, mwe: true }, pc)).id;
+  const capE = await H('POST', CC('/employees'), { name: 'Carla', monthly_basic: 15000 }, pc);
+  assert.equal(capE.status, 402); assert.equal(capE.data.upgrade, true); assert.match(capE.data.error, /free trial covers 2 active employees/);
+  const pr = await OK('POST', CC('/payroll/run'), { period: `${Y}-01`, pay_date: `${Y}-01-31`, items: [{ employee_id: e1, overtime: 1000, absences: 500 }] }, pc);
+  const xa = Tax.payroll({ period: 'monthly', monthlyBasic: 30000, overtime: 1000, absences: 500, nonTaxable: 2000 });
+  assert.equal(pr.employees, 2); assert.equal(pr.tax, xa.tax); assert.ok(xa.tax > 0);
+  assert.equal(pr.gross, 32500 + 12000);
+  assert.equal(pr.net, Tax.r2(32500 - xa.eeContrib - xa.tax + 12000 - 1100));                                   // the minimum wage earner pays no tax
+  const run1 = await OK('GET', CC('/payroll/runs/' + pr.id), null, pc);
+  const ana = run1.slips.find((s) => s.name === 'Ana Reyes'), ben = run1.slips.find((s) => s.name === 'Ben Cruz');
+  assert.equal(ana.taxable, xa.taxable); assert.equal(ana.sss_ee, 1500); assert.equal(ana.ph_ee, 750); assert.equal(ana.hdmf_ee, 200);
+  assert.equal(ben.tax, 0); assert.equal(ben.taxable, 0); assert.equal(ben.net, 10900);
+  const pj = (await OK('GET', CC('/journals') + `?from=${Y}-01-01&to=${Y}-01-31`, null, pc)).entries.find((j) => j.ref === `PR-${Y}-01`);
+  const side = (k) => Tax.r2(pj.lines.reduce((a, l) => a + l[k], 0));
+  assert.equal(pj.book, 'CDB'); assert.equal(side('debit'), side('credit'));
+  assert.equal(pj.lines.find((l) => l.code === '6000').debit, 44500);
+  assert.equal(pj.lines.find((l) => l.code === '6010').debit, Tax.r2(3030 + 750 + 200 + 1210 + 300 + 200));   // employer shares
+  assert.equal(pj.lines.find((l) => l.code === '2130').credit, xa.tax);
+  assert.equal((await H('POST', CC('/payroll/run'), { period: `${Y}-01`, pay_date: `${Y}-01-31` }, pc)).status, 400);   // one run per month
+  assert.match((await H('DELETE', CC('/journals/' + pj.id), null, pc)).data.error, /payroll run/);                   // removed only through its run
+  assert.equal((await H('DELETE', CC('/employees/' + e2), null, pc)).status, 400);                                       // has payroll history
+  await OK('PUT', CC('/employees/' + e2), { name: 'Ben Cruz', monthly_basic: 12000, mwe: true, active: false }, pc);
+  await OK('POST', CC('/employees'), { name: 'Carla', monthly_basic: 15000 }, pc);                                       // the inactive one frees a place
+  assert.equal((await H('PUT', CC('/employees/' + e2), { name: 'Ben Cruz', monthly_basic: 12000, mwe: true, active: true }, pc)).status, 402);
+  const sm = await OK('GET', CC('/payroll/summary') + `?year=${Y}`, null, pc);
+  assert.equal(sm.rows.length, 2); assert.equal(sm.rows.find((r) => r.name === 'Ana Reyes').tax, xa.tax);
+  const fq = await OK('GET', CC('/filing') + `?year=${Y}&q=1`, null, pc);
+  const c1 = fq.sheets.find((s) => s.form === '1601-C' && s.period === `${Y} Jan`);
+  assert.ok(c1, '1601-C worksheet from the payroll run');
+  assert.equal(c1.lines.find((l) => l[0] === 'Total taxes withheld')[1], xa.tax);
+  assert.equal(c1.lines.find((l) => l[0] === 'Total amount of compensation')[1], 44500);
+  assert.equal(c1.lines.find((l) => l[0] === 'Taxable compensation')[1], xa.taxable);
+  assert.ok(fq.checks.some((x) => x.includes(`${Y} Feb, ${Y} Mar`)));                                                    // months without a run are named
+  // fixed assets
+  const a1 = (await OK('POST', CC('/assets'), { name: 'Laptop', category: 'Computer equipment', acquired: `${Y}-01-15`, cost: 60000, life: 36 }, pc)).id;
+  for (const b of [{ name: 'X', acquired: `${Y}-01-01`, cost: 0, life: 12 }, { name: 'X', acquired: `${Y}-01-01`, cost: 100, salvage: 200, life: 12 }, { name: 'X', acquired: `${Y}-01-01`, cost: 100, life: 0 }])
+    assert.equal((await H('POST', CC('/assets'), b, pc)).status, 400, JSON.stringify(b));
+  const d1 = await OK('POST', CC('/depreciation'), { period: `${Y}-03` }, pc);
+  assert.equal(d1.amount, 5000); assert.equal(d1.assets, 1);                                                             // 3 of 36 months of 60,000
+  assert.equal((await H('POST', CC('/depreciation'), { period: `${Y}-03` }, pc)).status, 400);                         // already posted
+  assert.equal((await H('POST', CC('/depreciation'), { period: `${Y + 1}-01` }, pc)).status, 400);                     // not ahead of the calendar
+  const d2 = await OK('POST', CC('/depreciation'), { period: `${Y}-06` }, pc);
+  assert.equal(d2.amount, 5000);                                                                                          // April to June caught up in one run
+  const fa = await OK('GET', CC('/assets'), null, pc);
+  assert.equal(fa.assets[0].accumulated, 10000); assert.equal(fa.assets[0].book, 50000); assert.equal(fa.assets[0].monthly, 1666.67);
+  assert.match((await H('PUT', CC('/assets/' + a1), { name: 'Laptop', acquired: `${Y}-01-15`, cost: 70000, life: 36 }, pc)).data.error, /fixed/);
+  assert.equal((await H('DELETE', CC('/assets/' + a1), null, pc)).status, 400);
+  assert.equal((await H('DELETE', CC('/depreciation/' + d1.id), null, pc)).status, 400);                               // latest run first
+  const sch = await OK('GET', CC(`/assets/${a1}/schedule`), null, pc);
+  assert.deepEqual(sch.rows.map((r) => r.expense), [20000, 20000, 20000]); assert.equal(sch.rows[2].book, 0);
+  const dj = (await OK('GET', CC('/journals') + `?from=${Y}-06-30&to=${Y}-06-30`, null, pc)).entries.find((j) => j.ref === `DEP-${Y}-06`);
+  assert.equal(dj.lines.find((l) => l.code === '6090').debit, 5000); assert.equal(dj.lines.find((l) => l.code === '1510').credit, 5000);
+  await OK('DELETE', CC('/depreciation/' + d2.id), null, pc);
+  assert.equal((await OK('GET', CC('/assets'), null, pc)).assets[0].accumulated, 5000);
+  await OK('POST', CC('/assets'), { name: 'Desk', acquired: `${Y}-02-01`, cost: 8000, life: 60 }, pc);
+  const a3 = (await OK('POST', CC('/assets'), { name: 'Printer', acquired: `${Y}-02-01`, cost: 9000, life: 36 }, pc)).id;
+  assert.equal((await H('POST', CC('/assets'), { name: 'Chair', acquired: `${Y}-02-01`, cost: 3000, life: 36 }, pc)).status, 402);
+  await OK('PUT', CC('/assets/' + a3), { name: 'Printer', acquired: `${Y}-02-01`, cost: 9000, life: 36, disposed: `${Y}-03-10` }, pc);
+  await OK('POST', CC('/assets'), { name: 'Chair', acquired: `${Y}-02-01`, cost: 3000, life: 36 }, pc);              // a disposed asset no longer counts
+  // work tracker
+  const tl = await OK('GET', '/api/tasks', null, pc);
+  assert.equal(tl.quota.max, 10); assert.equal(tl.users.length, 1);
+  const tk = (await OK('POST', '/api/tasks', { title: 'Collect receipts', client_id: cid, due: `${Y}-01-31`, repeat: 'monthly', assignee: tl.users[0].id }, pc)).id;
+  const fin = await OK('PUT', '/api/tasks/' + tk, { status: 'done' }, pc);
+  assert.ok(fin.next);
+  const tasks = (await OK('GET', '/api/tasks', null, pc)).tasks;
+  const nx = tasks.find((x) => x.id === fin.next);
+  assert.equal(nx.due, `${Y}-02-${new Date(Y, 2, 0).getDate()}`); assert.equal(nx.title, 'Collect receipts'); assert.equal(nx.status, 'todo'); // Jan 31 → end of February
+  assert.equal(tasks.find((x) => x.id === tk).status, 'done');
+  assert.equal((await OK('POST', '/api/tasks/checklist', { client_id: cid, month: `${Y}-01` }, pc)).added, 7);       // employees add payroll and 1601-C
+  assert.equal((await H('POST', '/api/tasks/checklist', { client_id: cid, month: `${Y}-02` }, pc)).status, 402);     // 8 open + 7 is over the trial
+  const other = await firmOf('Other Books');
+  const ocid = (await OK('POST', '/api/clients', { name: 'Not Yours', entity_type: 'individual', tax_type: 'nonvat' }, other.c)).id;
+  assert.equal((await H('POST', '/api/tasks', { title: 'Peek', client_id: ocid }, pc)).status, 400);                 // only the firm's own clients
+  assert.equal((await H('PUT', '/api/tasks/' + tk, { status: 'todo' }, other.c)).status, 404);                       // nor another firm's tasks
+  assert.equal((await H('DELETE', '/api/tasks/' + tk, null, other.c)).status, 404);
+  // client billing
+  const b1 = await OK('POST', '/api/fees', { client_id: cid, date: `${Y}-12-01`, due: `${Y}-12-15`, items: [{ desc: 'Monthly bookkeeping', amount: 5000 }, { desc: 'Filing of 2551Q', amount: 1500 }], vat: true, ewt_rate: 10 }, pc);
+  assert.equal(b1.no, `SOA-${Y}-0001`);
+  const fb = (await OK('GET', '/api/fees', null, pc)).bills.find((b) => b.id === b1.id);
+  assert.equal(fb.subtotal, 6500); assert.equal(fb.vat, 780); assert.equal(fb.ewt, 650); assert.equal(fb.total, 6630);
+  for (const b of [{ client_id: cid, date: `${Y}-12-01`, items: [] }, { client_id: cid, date: `${Y}-12-01`, items: [{ desc: 'X', amount: -5 }] }, { client_id: ocid, date: `${Y}-12-01`, items: [{ desc: 'X', amount: 5 }] }, { client_id: cid, date: `${Y}-12-10`, due: `${Y}-12-01`, items: [{ desc: 'X', amount: 5 }] }])
+    assert.equal((await H('POST', '/api/fees', b, pc)).status, 400, JSON.stringify(b));
+  assert.equal((await OK('POST', '/api/fees', { client_id: cid, date: `${Y}-12-02`, items: [{ desc: 'Retainer', amount: 3000 }] }, pc)).no, `SOA-${Y}-0002`);
+  await OK('POST', '/api/fees', { client_id: cid, date: `${Y}-12-03`, items: [{ desc: 'Retainer', amount: 3000 }] }, pc);
+  assert.equal((await H('POST', '/api/fees', { client_id: cid, date: `${Y}-12-04`, items: [{ desc: 'Retainer', amount: 3000 }] }, pc)).status, 402); // 3 a month on the trial
+  await OK('PUT', '/api/fees/' + b1.id, { paid: true, paid_at: `${Y}-12-05`, paid_ref: 'OR 1001' }, pc);
+  const fs1 = await OK('GET', '/api/fees', null, pc);
+  assert.equal(fs1.summary.unpaid, 6000); assert.equal(fs1.summary.unpaid_count, 2);
+  assert.equal((await H('PUT', '/api/fees/' + b1.id, { paid: false }, other.c)).status, 404);
+  assert.equal((await OK('GET', '/api/fees', null, other.c)).bills.length, 0);                                     // each firm sees its own
+  // Pro raises the caps, Firm removes them
+  await OK('PUT', `/api/owner/firms/${(await firmRow(pf.email)).id}`, { plan: 'pro', plan_expires: `${Y + 1}-12-31` }, own);
+  assert.equal((await OK('GET', CC('/payroll'), null, pc)).quota.max, 25);
+  await OK('PUT', CC('/employees/' + e2), { name: 'Ben Cruz', monthly_basic: 12000, mwe: true, active: true }, pc);
+  await OK('POST', '/api/fees', { client_id: cid, date: `${Y}-12-04`, items: [{ desc: 'Retainer', amount: 3000 }] }, pc);
+  await OK('PUT', `/api/owner/firms/${(await firmRow(pf.email)).id}`, { plan: 'firm', plan_expires: `${Y + 1}-12-31` }, own);
+  assert.equal((await OK('GET', '/api/tasks', null, pc)).quota.max, null);
+  // payroll is for Philippine clients; the export and the log carry the new records
+  const ic = (await OK('POST', '/api/clients', { name: 'SG Pte', region: 'intl', country: 'Singapore', currency: 'SGD', tax_name: 'GST', tax_rate: 9 }, pc)).id;
+  assert.match((await H('POST', `/api/c/${ic}/employees`, { name: 'Lee', monthly_basic: 5000 }, pc)).data.error, /Philippine clients only/);
+  const ex = await OK('GET', '/api/export', null, pc), xc = ex.clients.find((c) => c.id === cid);
+  assert.equal(xc.employees.length, 3); assert.equal(xc.payroll_runs[0].payslips.length, 2); assert.equal(xc.fixed_assets.length, 4);
+  assert.ok(ex.tasks.length >= 9); assert.equal(ex.billing_statements.length, 4);
+  const lg = await logOf(pc);
+  for (const a of ['Ran payroll|Tindahan ni Nena', 'Posted depreciation|Tindahan ni Nena', 'Added a month-end checklist|', 'Created a billing statement|', `Updated task #${tk}|`]) assert.ok(lg.includes(a), a);
+  await OK('DELETE', CC('/payroll/runs/' + pr.id), null, pc);
+  assert.equal((await OK('GET', CC('/journals') + `?from=${Y}-01-01&to=${Y}-01-31`, null, pc)).entries.filter((j) => j.ref === `PR-${Y}-01`).length, 0);
+  }
+  t('Pro tools: payroll with 1601-C, fixed assets with depreciation, work tracker, client billing, each capped by plan');
+  publicServer.close();
 
   console.log(`\nAll ${n} test groups passed.`);
   server.close(); db.close();

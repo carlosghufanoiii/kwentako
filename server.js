@@ -17,10 +17,12 @@ const db = new DatabaseSync(path.join(DATA, 'kwentako.db'));
 db.exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;');
 
 const PLANS = {
-  free: { name: 'Free', price: 0, clients: 3, users: 1, tx: 30, features: [] },
-  pro: { name: 'Pro', price: 499, clients: 10, users: 3, tx: null, features: ['f2307', 'slsp', 'export', 'import', 'bankrec'] },
-  firm: { name: 'Firm', price: 1299, clients: null, users: 15, tx: null, features: ['f2307', 'slsp', 'export', 'import', 'bankrec'] },
+  free: { name: 'Free', price: 0, clients: 3, users: 1, tx: 30, features: [], quota: { employees: 2, assets: 3, tasks: 10, bills: 3 } },
+  pro: { name: 'Pro', price: 499, clients: 10, users: 3, tx: null, features: ['f2307', 'slsp', 'export', 'import', 'bankrec', 'payroll', 'assets', 'work', 'fees'], quota: { employees: 25, assets: 100, tasks: 300, bills: 100 } },
+  firm: { name: 'Firm', price: 1299, clients: null, users: 15, tx: null, features: ['f2307', 'slsp', 'export', 'import', 'bankrec', 'payroll', 'assets', 'work', 'fees'], quota: { employees: null, assets: null, tasks: null, bills: null } },
 };
+// quota of the Pro tools (null = no limit): employees and fixed assets are per client, open tasks per firm, billing statements per firm per month.
+// Free gets a small trial of each so a firm can see what it is buying.
 const TERMS = { 1: 1, 3: 3, 12: 10 }; // months bought -> months charged (annual = 2 months free)
 const OWNER_PW = 12, LOGIN_FAILS = 20, REG_ALL = 60; // shortest password of the platform owner; wrong passwords allowed per account in 15 minutes; new accounts per 15 minutes in all
 const pwOf = (v) => (typeof v === 'string' ? v : ''); // a password that is not text (an object, a number) is simply wrong
@@ -663,7 +665,7 @@ route('GET', '/api/me', ({ user, firm, req }) => {
   const plan = planOf(firm);
   return { user: { id: user.id, name: user.name, email: user.email, role: user.role, is_owner: !!user.is_owner },
     firm: { id: firm.id, name: firm.name, plan: plan.key, plan_name: plan.name, plan_expires: plan.key === 'free' ? null : firm.plan_expires, owner_firm: holdsOwner(firm.id) },
-    limits: { clients: plan.clients, users: plan.users, tx: plan.tx }, features: plan.features, usage: usage(firm.id), seen_from: clientIp(req) };
+    limits: { clients: plan.clients, users: plan.users, tx: plan.tx }, features: plan.features, quota: plan.quota, usage: usage(firm.id), seen_from: clientIp(req) };
 });
 
 /* ---------- team ---------- */
@@ -809,7 +811,7 @@ route('POST', '/api/c/:cid/journals', ({ client, body, user }) => tx(() => {
 route('DELETE', '/api/c/:cid/journals/:id', ({ client, params }) => {
   const j = get('SELECT * FROM journals WHERE id=? AND client_id=?', Number(params.id), client.id);
   if (!j) throw new HttpError(404, 'Not found');
-  if (j.source !== 'manual') bad('This entry was posted by a sale, purchase or payment. Delete that document instead.');
+  if (j.source !== 'manual') bad(j.source === 'payroll' ? 'This entry was posted by a payroll run. Delete the run on the Payroll page instead.' : j.source === 'depreciation' ? 'This entry was posted by a depreciation run. Undo it on the Fixed Assets page instead.' : 'This entry was posted by a sale, purchase or payment. Delete that document instead.');
   notReconciled([j.id]);
   openPeriod(client.id, j.date);
   run('DELETE FROM journals WHERE id=?', j.id);
@@ -1101,7 +1103,20 @@ route('GET', '/api/c/:cid/filing', ({ client: c, firm, query }) => {
       ['Total taxes withheld for the quarter', total, 1], ['Remittances', null, 2], ['Remitted with 0619-E, 1st month', byM[0]], ['Remitted with 0619-E, 2nd month', byM[1]], ['Tax still due (3rd month)', byM[2], 1]],
       notes: ['Attach the Quarterly Alphalist of Payees (QAP DAT files below).', 'Issue BIR Form 2307 to each payee: BIR Tax page, EWT tab.'] });
   }
-  if (c.has_employees) checks.push('1601-C (withholding on compensation) is not prepared here because KwentaKo does not keep a payroll register yet. Use the Payroll calculator for the amounts.');
+  {
+    const MN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'], missing = [];
+    for (let k = 0; k < 3; k++) {
+      const m = (q - 1) * 3 + 1 + k, per = `${y} ${MN[m - 1]}`, w = comp1601c(c.id, `${y}-${pad(m)}`);
+      if (!w) { if (c.has_employees) missing.push(per); continue; }
+      const nontax = Tax.r2(P(w.gross) - P(w.taxable));
+      sheets.push({ form: '1601-C', title: 'Monthly Remittance Return of Income Taxes Withheld on Compensation', period: per, filing: filing('1601-C', per), how: ebir('1601-C'), lines: [
+        ['Total amount of compensation', P(w.gross)], ['Less: non-taxable compensation', null, 2], ['Statutory minimum wage and overtime pay of minimum wage earners', P(w.mwe_pay)],
+        ['De minimis and other non-taxable allowances', P(w.allowance)], ['SSS, PhilHealth and Pag-IBIG contributions (employee share)', P(w.ee_taxed)], ['Total non-taxable compensation', nontax, 1],
+        ['Taxable compensation', P(w.taxable), 1], ['Total taxes withheld', P(w.tax), 1]],
+        notes: [`From the payroll run of ${per} (${w.n} employee${w.n === 1 ? '' : 's'}). Adjust for 13th month pay and other benefits paid outside the payroll run.`] });
+    }
+    if (missing.length) checks.push(`No payroll run is recorded for ${missing.join(', ')}, so 1601-C is not prepared for ${missing.length === 1 ? 'that month' : 'those months'}. Run payroll on the Payroll page (Pro), or use the Payroll calculator.`);
+  }
 
   let files = [], locked = false;
   if (!planOf(firm).features.includes('export')) locked = true;
@@ -1355,6 +1370,333 @@ route('DELETE', '/api/c/:cid/recon/:id', ({ client, firm, params }) => tx(() => 
   run('DELETE FROM recons WHERE id=?', r.id);
 }));
 
+/* ---------- Pro tools: payroll, fixed assets, work tracker, client billing ----------
+   Each has a usage cap per plan (PLANS[*].quota). Free gets a small trial; Firm has no cap. */
+db.exec(`
+CREATE TABLE IF NOT EXISTS employees(id INTEGER PRIMARY KEY, client_id INTEGER NOT NULL REFERENCES clients(id) ON DELETE CASCADE, name TEXT NOT NULL, tin TEXT, position TEXT, monthly_basic INTEGER NOT NULL, allowance INTEGER NOT NULL DEFAULT 0, mwe INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS payruns(id INTEGER PRIMARY KEY, client_id INTEGER NOT NULL REFERENCES clients(id) ON DELETE CASCADE, period TEXT NOT NULL, pay_date TEXT NOT NULL, journal_id INTEGER, created_by INTEGER, created_at TEXT NOT NULL, UNIQUE(client_id, period));
+CREATE TABLE IF NOT EXISTS payslips(id INTEGER PRIMARY KEY, run_id INTEGER NOT NULL REFERENCES payruns(id) ON DELETE CASCADE, employee_id INTEGER, name TEXT NOT NULL, tin TEXT, position TEXT, mwe INTEGER NOT NULL DEFAULT 0,
+  basic INTEGER NOT NULL, overtime INTEGER NOT NULL, allowance INTEGER NOT NULL, absences INTEGER NOT NULL, gross INTEGER NOT NULL, sss_ee INTEGER NOT NULL, ph_ee INTEGER NOT NULL, hdmf_ee INTEGER NOT NULL,
+  sss_er INTEGER NOT NULL, ph_er INTEGER NOT NULL, hdmf_er INTEGER NOT NULL, taxable INTEGER NOT NULL, tax INTEGER NOT NULL, net INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS assets(id INTEGER PRIMARY KEY, client_id INTEGER NOT NULL REFERENCES clients(id) ON DELETE CASCADE, name TEXT NOT NULL, category TEXT, acquired TEXT NOT NULL, cost INTEGER NOT NULL, salvage INTEGER NOT NULL DEFAULT 0, life INTEGER NOT NULL, disposed TEXT, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS deprs(id INTEGER PRIMARY KEY, client_id INTEGER NOT NULL REFERENCES clients(id) ON DELETE CASCADE, period TEXT NOT NULL, journal_id INTEGER, amount INTEGER NOT NULL, created_by INTEGER, created_at TEXT NOT NULL, UNIQUE(client_id, period));
+CREATE TABLE IF NOT EXISTS depr_lines(depr_id INTEGER NOT NULL REFERENCES deprs(id) ON DELETE CASCADE, asset_id INTEGER NOT NULL, amount INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS tasks(id INTEGER PRIMARY KEY, firm_id INTEGER NOT NULL REFERENCES firms(id) ON DELETE CASCADE, client_id INTEGER REFERENCES clients(id) ON DELETE CASCADE, title TEXT NOT NULL, due TEXT, assignee INTEGER,
+  status TEXT NOT NULL DEFAULT 'todo', repeat TEXT NOT NULL DEFAULT 'none', notes TEXT, created_by INTEGER, created_at TEXT NOT NULL, done_at TEXT);
+CREATE TABLE IF NOT EXISTS fee_bills(id INTEGER PRIMARY KEY, firm_id INTEGER NOT NULL REFERENCES firms(id) ON DELETE CASCADE, client_id INTEGER REFERENCES clients(id) ON DELETE SET NULL, client_name TEXT NOT NULL, no TEXT NOT NULL,
+  date TEXT NOT NULL, due TEXT, items TEXT NOT NULL, subtotal INTEGER NOT NULL, vat INTEGER NOT NULL, ewt_rate REAL NOT NULL DEFAULT 0, ewt INTEGER NOT NULL, total INTEGER NOT NULL, paid_at TEXT, paid_ref TEXT, note TEXT, created_by INTEGER, created_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS ix_tasks_firm ON tasks(firm_id, status); CREATE INDEX IF NOT EXISTS ix_fee_bills_firm ON fee_bills(firm_id, date);
+`);
+const quotaInfo = (firm, key, used) => ({ used, max: planOf(firm).quota[key], plan: planOf(firm).key, pro: PLANS.pro.quota[key] });
+// "used" is what exists now; adding `adding` more must stay within the plan's cap
+function needQuota(firm, key, used, what, adding = 1) {
+  const plan = planOf(firm), max = plan.quota[key];
+  if (max == null || used + adding <= max) return;
+  if (plan.key === 'free') upgradeErr(`The free trial covers ${max} ${what}. Upgrade to Pro for up to ${PLANS.pro.quota[key]}, or to Firm for no limit.`);
+  upgradeErr(`The ${plan.name} plan covers ${max} ${what}. Upgrade to Firm for no limit.`);
+}
+const monthOf = (s) => { if (typeof s !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(s) || s < '1990-01' || s > '2100-12') bad('Choose a month'); return s; };
+const monthEnd = (m) => ymd(new Date(Number(m.slice(0, 4)), Number(m.slice(5, 7)), 0));
+const monthsApart = (a, b) => (Number(b.slice(0, 4)) - Number(a.slice(0, 4))) * 12 + Number(b.slice(5, 7)) - Number(a.slice(5, 7)); // 'YYYY-MM' to 'YYYY-MM'
+function codeAcct(cid, code, name) {
+  const a = get('SELECT id FROM accounts WHERE client_id=? AND code=?', cid, code);
+  if (!a) bad(`Account ${code} (${name}) is missing from the chart of accounts. Add it back under Chart of Accounts first.`);
+  return a.id;
+}
+
+/* payroll: monthly runs with SSS, PhilHealth, Pag-IBIG and withholding tax on compensation (tax.js), posted to the books */
+const activeEmps = (cid) => get('SELECT COUNT(*) n FROM employees WHERE client_id=? AND active=1', cid).n;
+function empFields(b) {
+  const name = str(b.name, 120), basic = toC(b.monthly_basic), allowance = toC(b.allowance);
+  if (!name) bad('Employee name is required');
+  if (basic <= 0) bad('Monthly basic pay must be greater than zero');
+  if (allowance < 0) bad('Allowance cannot be negative');
+  return [name, str(b.tin, 30), str(b.position, 80), basic, allowance, b.mwe ? 1 : 0];
+}
+const SLIP_SUMS = 'COUNT(s.id) n, COALESCE(SUM(s.gross),0) gross, COALESCE(SUM(s.sss_ee+s.ph_ee+s.hdmf_ee),0) ee, COALESCE(SUM(s.sss_er+s.ph_er+s.hdmf_er),0) er, COALESCE(SUM(s.taxable),0) taxable, COALESCE(SUM(s.tax),0) tax, COALESCE(SUM(s.net),0) net';
+const pesos = (o, keys) => { for (const k of keys) o[k] = P(o[k]); return o; };
+route('GET', '/api/c/:cid/payroll', ({ client, firm }) => ({
+  employees: all('SELECT * FROM employees WHERE client_id=? ORDER BY active DESC, name', client.id).map((e) => pesos(e, ['monthly_basic', 'allowance'])),
+  runs: all(`SELECT r.*, ${SLIP_SUMS} FROM payruns r LEFT JOIN payslips s ON s.run_id=r.id WHERE r.client_id=? GROUP BY r.id ORDER BY r.period DESC`, client.id).map((r) => pesos(r, ['gross', 'ee', 'er', 'taxable', 'tax', 'net'])),
+  quota: quotaInfo(firm, 'employees', activeEmps(client.id)),
+}));
+route('GET', '/api/c/:cid/payroll/runs/:id', ({ client, params }) => {
+  const r = get('SELECT * FROM payruns WHERE id=? AND client_id=?', Number(params.id), client.id);
+  if (!r) throw new HttpError(404, 'Not found');
+  const M = ['gross', 'basic', 'overtime', 'allowance', 'absences', 'sss_ee', 'ph_ee', 'hdmf_ee', 'sss_er', 'ph_er', 'hdmf_er', 'taxable', 'tax', 'net'];
+  return Object.assign(r, { slips: all('SELECT * FROM payslips WHERE run_id=? ORDER BY name', r.id).map((s) => pesos(s, M)) });
+});
+// yearly totals per employee: the figures for BIR Form 2316 and the annual alphalist
+route('GET', '/api/c/:cid/payroll/summary', ({ client, query }) => {
+  const y = /^\d{4}$/.test(query.year || '') ? query.year : today().slice(0, 4);
+  return { year: y, rows: all(`SELECT s.name, MAX(s.tin) tin, MAX(s.mwe) mwe, COUNT(*) months, SUM(s.gross) gross, SUM(s.allowance) allowance, SUM(s.sss_ee+s.ph_ee+s.hdmf_ee) ee,
+      SUM(CASE WHEN s.mwe=1 THEN s.basic+s.overtime-s.absences ELSE 0 END) mwe_pay, SUM(s.taxable) taxable, SUM(s.tax) tax
+    FROM payslips s JOIN payruns r ON r.id=s.run_id WHERE r.client_id=? AND substr(r.period,1,4)=? GROUP BY COALESCE(s.employee_id, s.name) ORDER BY s.name`, client.id, y)
+    .map((x) => pesos(x, ['gross', 'allowance', 'ee', 'mwe_pay', 'taxable', 'tax'])) };
+});
+const phOnly = (c) => { if (intl(c)) bad('Payroll uses the Philippine SSS, PhilHealth, Pag-IBIG and BIR tables, so it is for Philippine clients only'); };
+route('POST', '/api/c/:cid/employees', ({ client, firm, body }) => {
+  phOnly(client);
+  needQuota(firm, 'employees', activeEmps(client.id), 'active employees per client');
+  return { id: Number(run('INSERT INTO employees(client_id,name,tin,position,monthly_basic,allowance,mwe,created_at) VALUES(?,?,?,?,?,?,?,?)', client.id, ...empFields(body), now()).lastInsertRowid) };
+});
+route('PUT', '/api/c/:cid/employees/:id', ({ client, firm, body, params }) => {
+  const e = get('SELECT * FROM employees WHERE id=? AND client_id=?', Number(params.id), client.id);
+  if (!e) throw new HttpError(404, 'Not found');
+  const active = body.active === false ? 0 : 1;
+  if (active && !e.active) needQuota(firm, 'employees', activeEmps(client.id), 'active employees per client');
+  run('UPDATE employees SET name=?,tin=?,position=?,monthly_basic=?,allowance=?,mwe=?,active=? WHERE id=?', ...empFields(body), active, e.id);
+});
+route('DELETE', '/api/c/:cid/employees/:id', ({ client, params }) => {
+  const e = get('SELECT * FROM employees WHERE id=? AND client_id=?', Number(params.id), client.id);
+  if (!e) throw new HttpError(404, 'Not found');
+  if (get('SELECT 1 FROM payslips WHERE employee_id=? LIMIT 1', e.id)) bad('This employee is in a payroll run already. Mark them inactive instead, so the payroll history stays complete.');
+  run('DELETE FROM employees WHERE id=?', e.id);
+});
+route('POST', '/api/c/:cid/payroll/run', ({ client, firm, body, user }) => tx(() => {
+  phOnly(client);
+  const cid = client.id, period = monthOf(body.period), payDate = needDate(body.pay_date);
+  if (get('SELECT 1 FROM payruns WHERE client_id=? AND period=?', cid, period)) bad(`Payroll for ${period} is already recorded. Delete that run first to redo it.`);
+  const emps = all('SELECT * FROM employees WHERE client_id=? AND active=1 ORDER BY name', cid);
+  if (!emps.length) bad('Add at least one active employee first');
+  needQuota(firm, 'employees', emps.length, 'active employees per client', 0); // a plan that ran out (or a downgrade) cannot run payroll for more than it covers
+  const extra = new Map((Array.isArray(body.items) ? body.items : []).filter((i) => i && typeof i === 'object').map((i) => [Number(i.employee_id), i]));
+  const cash = cashAcct(cid, body.cash_account_id).id, c = (v) => Math.round(v * 100);
+  const slips = emps.map((e) => {
+    const x = extra.get(e.id) || {}, ot = toC(x.overtime), ab = toC(x.absences);
+    if (ot < 0 || ab < 0) bad('Overtime and absences cannot be negative');
+    const gross = e.monthly_basic + ot + e.allowance - ab;
+    if (ab > e.monthly_basic) bad(`Absences of ${e.name} are more than the monthly basic pay`);
+    const r = Tax.payroll({ period: 'monthly', monthlyBasic: P(e.monthly_basic), overtime: P(ot), absences: P(ab), nonTaxable: P(e.allowance), minimumWage: !!e.mwe });
+    const s = { employee_id: e.id, name: e.name, tin: e.tin, position: e.position, mwe: e.mwe, basic: e.monthly_basic, overtime: ot, allowance: e.allowance, absences: ab, gross,
+      sss_ee: c(r.sss.ee), ph_ee: c(r.philhealth.ee), hdmf_ee: c(r.pagibig.ee), sss_er: c(r.sss.er), ph_er: c(r.philhealth.er), hdmf_er: c(r.pagibig.er),
+      taxable: e.mwe ? 0 : c(r.taxable), tax: e.mwe ? 0 : c(r.tax) };
+    s.net = gross - s.sss_ee - s.ph_ee - s.hdmf_ee - s.tax;
+    if (s.net < 0) bad(`Net pay of ${e.name} would be below zero. Check the absences.`);
+    return s;
+  });
+  const sum = (f) => slips.reduce((a, s) => a + f(s), 0);
+  const gross = sum((s) => s.gross), ee = sum((s) => s.sss_ee + s.ph_ee + s.hdmf_ee), er = sum((s) => s.sss_er + s.ph_er + s.hdmf_er), tax = sum((s) => s.tax), net = sum((s) => s.net);
+  const id = nextId('payruns');
+  run('INSERT INTO payruns(id,client_id,period,pay_date,created_by,created_at) VALUES(?,?,?,?,?,?)', id, cid, period, payDate, user.id, now());
+  const jid = postJournal(cid, { date: payDate, ref: 'PR-' + period, memo: `Payroll for ${period} (${slips.length} employee${slips.length === 1 ? '' : 's'})`, book: 'CDB', source: 'payroll', source_id: id, uid: user.id, lines: [
+    { account_id: codeAcct(cid, '6000', 'Salaries and Wages'), debit: gross }, { account_id: codeAcct(cid, '6010', 'SSS, PhilHealth and Pag-IBIG Contributions'), debit: er },
+    { account_id: codeAcct(cid, '2150', 'SSS, PhilHealth and Pag-IBIG Payable'), credit: ee + er }, { account_id: codeAcct(cid, '2130', 'Withholding Tax on Compensation Payable'), credit: tax },
+    { account_id: cash, credit: net }] });
+  run('UPDATE payruns SET journal_id=? WHERE id=?', jid, id);
+  const cols = Object.keys(slips[0]);
+  for (const s of slips) run(`INSERT INTO payslips(run_id,${cols.join(',')}) VALUES(?,${cols.map(() => '?').join(',')})`, id, ...cols.map((k) => s[k] ?? null));
+  return { id, employees: slips.length, gross: P(gross), net: P(net), tax: P(tax) };
+}));
+route('DELETE', '/api/c/:cid/payroll/runs/:id', ({ client, params }) => tx(() => {
+  const r = get('SELECT * FROM payruns WHERE id=? AND client_id=?', Number(params.id), client.id);
+  if (!r) throw new HttpError(404, 'Not found');
+  openPeriod(client.id, r.pay_date);
+  notReconciled([r.journal_id]);
+  if (r.journal_id) run('DELETE FROM journals WHERE id=?', r.journal_id);
+  run('DELETE FROM payruns WHERE id=?', r.id);
+}));
+// figures of BIR Form 1601-C for one month, from the payroll run of that month (null when there is none)
+function comp1601c(cid, period) {
+  return get(`SELECT r.id, r.period, ${SLIP_SUMS}, COALESCE(SUM(s.allowance),0) allowance, COALESCE(SUM(CASE WHEN s.mwe=1 THEN s.basic+s.overtime-s.absences ELSE 0 END),0) mwe_pay,
+    COALESCE(SUM(CASE WHEN s.mwe=0 THEN s.sss_ee+s.ph_ee+s.hdmf_ee ELSE 0 END),0) ee_taxed FROM payruns r JOIN payslips s ON s.run_id=r.id WHERE r.client_id=? AND r.period=? GROUP BY r.id`, cid, period) || null;
+}
+
+/* fixed assets: straight-line depreciation by month, posted to the books */
+const DEP_CATS = ['Building', 'Leasehold improvements', 'Machinery and equipment', 'Furniture and fixtures', 'Office equipment', 'Computer equipment', 'Transportation equipment', 'Other'];
+const openAssets = (cid) => get('SELECT COUNT(*) n FROM assets WHERE client_id=? AND disposed IS NULL', cid).n;
+const depAccum = (assetId) => get('SELECT COALESCE(SUM(amount),0) v FROM depr_lines WHERE asset_id=?', assetId).v;
+// accumulated depreciation the schedule calls for by the end of `period` ('YYYY-MM'); the month of acquisition counts as a full month
+function depDue(a, period) {
+  const base = a.cost - a.salvage, stop = a.disposed ? a.disposed.slice(0, 7) : null;
+  const upTo = stop && stop < period ? stop : period, n = monthsApart(a.acquired.slice(0, 7), upTo) + 1;
+  if (base <= 0 || n <= 0) return 0;
+  return n >= a.life ? base : Math.round(base * n / a.life);
+}
+function assetFields(b) {
+  const name = str(b.name, 120), acquired = needDate(b.acquired), cost = toC(b.cost), salvage = toC(b.salvage), life = Math.round(Number(b.life));
+  if (!name) bad('Asset name is required');
+  if (cost <= 0) bad('Cost must be greater than zero');
+  if (salvage < 0 || salvage > cost) bad('Residual value must be between zero and the cost');
+  if (!(life >= 1 && life <= 600)) bad('Useful life must be 1 to 600 months');
+  return { name, category: DEP_CATS.includes(b.category) ? b.category : 'Other', acquired, cost, salvage, life };
+}
+route('GET', '/api/c/:cid/assets', ({ client, firm }) => {
+  const cur = today().slice(0, 7);
+  const assets = all('SELECT * FROM assets WHERE client_id=? ORDER BY acquired, id', client.id).map((a) => {
+    const acc = depAccum(a.id), base = a.cost - a.salvage;
+    return Object.assign(a, { monthly: P(Math.round(base / a.life)), accumulated: P(acc), book: P(a.cost - acc), due_now: P(Math.max(0, depDue(a, cur) - acc)),
+      status: a.disposed ? 'disposed' : acc >= base ? 'full' : 'active', cost: P(a.cost), salvage: P(a.salvage), used: acc > 0 });
+  });
+  const runs = all('SELECT d.*, COUNT(l.asset_id) items FROM deprs d LEFT JOIN depr_lines l ON l.depr_id=d.id WHERE d.client_id=? GROUP BY d.id ORDER BY d.period DESC', client.id).map((d) => pesos(d, ['amount']));
+  return { assets, runs, categories: DEP_CATS, quota: quotaInfo(firm, 'assets', openAssets(client.id)) };
+});
+// year-by-year schedule of one asset
+route('GET', '/api/c/:cid/assets/:id/schedule', ({ client, params }) => {
+  const a = get('SELECT * FROM assets WHERE id=? AND client_id=?', Number(params.id), client.id);
+  if (!a) throw new HttpError(404, 'Not found');
+  const rows = [], y0 = Number(a.acquired.slice(0, 4));
+  for (let y = y0, prev = 0; y <= y0 + 51; y++) {
+    const acc = depDue(a, `${y}-12`);
+    rows.push({ year: y, expense: P(acc - prev), accumulated: P(acc), book: P(a.cost - acc) });
+    if (acc >= a.cost - a.salvage || (a.disposed && Number(a.disposed.slice(0, 4)) <= y)) break;
+    prev = acc;
+  }
+  return { asset: pesos(a, ['cost', 'salvage']), rows, posted: P(depAccum(a.id)) };
+});
+route('POST', '/api/c/:cid/assets', ({ client, firm, body }) => {
+  needQuota(firm, 'assets', openAssets(client.id), 'fixed assets per client');
+  const f = assetFields(body);
+  return { id: Number(run('INSERT INTO assets(client_id,name,category,acquired,cost,salvage,life,created_at) VALUES(?,?,?,?,?,?,?,?)', client.id, f.name, f.category, f.acquired, f.cost, f.salvage, f.life, now()).lastInsertRowid) };
+});
+route('PUT', '/api/c/:cid/assets/:id', ({ client, firm, body, params }) => {
+  const a = get('SELECT * FROM assets WHERE id=? AND client_id=?', Number(params.id), client.id);
+  if (!a) throw new HttpError(404, 'Not found');
+  const f = assetFields(body), disposed = body.disposed ? needDate(body.disposed) : null;
+  if (disposed && disposed < f.acquired) bad('The disposal date cannot be before the acquisition date');
+  if (a.disposed && !disposed) needQuota(firm, 'assets', openAssets(client.id), 'fixed assets per client');
+  if (depAccum(a.id) && (f.cost !== a.cost || f.salvage !== a.salvage || f.life !== a.life || f.acquired !== a.acquired))
+    bad('Depreciation has been posted for this asset, so its cost, residual value, life and acquisition date are fixed. Undo the depreciation runs first to change them.');
+  run('UPDATE assets SET name=?,category=?,acquired=?,cost=?,salvage=?,life=?,disposed=? WHERE id=?', f.name, f.category, f.acquired, f.cost, f.salvage, f.life, disposed, a.id);
+});
+route('DELETE', '/api/c/:cid/assets/:id', ({ client, params }) => {
+  const a = get('SELECT * FROM assets WHERE id=? AND client_id=?', Number(params.id), client.id);
+  if (!a) throw new HttpError(404, 'Not found');
+  if (depAccum(a.id)) bad('Depreciation has been posted for this asset. Mark it disposed instead, or undo the depreciation runs first.');
+  run('DELETE FROM assets WHERE id=?', a.id);
+});
+// One run per month, in order. A run catches up any month skipped since the last one.
+route('POST', '/api/c/:cid/depreciation', ({ client, body, user }) => tx(() => {
+  const cid = client.id, period = monthOf(body.period);
+  if (period > today().slice(0, 7)) bad('Depreciation can be posted up to the current month only');
+  const last = get('SELECT MAX(period) p FROM deprs WHERE client_id=?', cid).p;
+  if (last && period <= last) bad(`Depreciation is already posted through ${last}. Choose a later month, or undo that run first.`);
+  const lines = [];
+  for (const a of all('SELECT * FROM assets WHERE client_id=? AND acquired<=?', cid, monthEnd(period))) {
+    const amt = depDue(a, period) - depAccum(a.id);
+    if (amt > 0) lines.push({ asset_id: a.id, amount: amt });
+  }
+  const total = lines.reduce((s, l) => s + l.amount, 0);
+  if (!total) bad(`There is nothing to depreciate through ${period}`);
+  const id = nextId('deprs');
+  run('INSERT INTO deprs(id,client_id,period,amount,created_by,created_at) VALUES(?,?,?,?,?,?)', id, cid, period, total, user.id, now());
+  const jid = postJournal(cid, { date: monthEnd(period), ref: 'DEP-' + period, memo: `Depreciation for ${period} (${lines.length} asset${lines.length === 1 ? '' : 's'})`, book: 'GJ', source: 'depreciation', source_id: id, uid: user.id,
+    lines: [{ account_id: codeAcct(cid, '6090', 'Depreciation Expense'), debit: total }, { account_id: codeAcct(cid, '1510', 'Accumulated Depreciation'), credit: total }] });
+  run('UPDATE deprs SET journal_id=? WHERE id=?', jid, id);
+  for (const l of lines) run('INSERT INTO depr_lines(depr_id,asset_id,amount) VALUES(?,?,?)', id, l.asset_id, l.amount);
+  return { id, amount: P(total), assets: lines.length };
+}));
+route('DELETE', '/api/c/:cid/depreciation/:id', ({ client, params }) => tx(() => {
+  const d = get('SELECT * FROM deprs WHERE id=? AND client_id=?', Number(params.id), client.id);
+  if (!d) throw new HttpError(404, 'Not found');
+  if (get('SELECT 1 FROM deprs WHERE client_id=? AND period>?', client.id, d.period)) bad('Undo the most recent depreciation run first.');
+  openPeriod(client.id, monthEnd(d.period));
+  notReconciled([d.journal_id]);
+  if (d.journal_id) run('DELETE FROM journals WHERE id=?', d.journal_id);
+  run('DELETE FROM deprs WHERE id=?', d.id);
+}));
+
+/* work tracker: the firm's to-do list across clients, with repeating tasks and a month-end checklist */
+const openTasks = (firmId) => get("SELECT COUNT(*) n FROM tasks WHERE firm_id=? AND status<>'done'", firmId).n;
+const TASK_STATUS = ['todo', 'doing', 'done'], TASK_REPEAT = { none: 0, monthly: 1, quarterly: 3 };
+function taskFields(firm, b) {
+  const title = str(b.title, 200);
+  if (!title) bad('Task title is required');
+  const cl = b.client_id ? get('SELECT id FROM clients WHERE id=? AND firm_id=?', Number(b.client_id), firm.id) : null;
+  if (b.client_id && !cl) bad('Choose one of your clients');
+  const who = b.assignee ? get('SELECT id FROM users WHERE id=? AND firm_id=?', Number(b.assignee), firm.id) : null;
+  if (b.assignee && !who) bad('Choose a member of your team');
+  return { title, client_id: cl ? cl.id : null, due: b.due ? needDate(b.due) : null, assignee: who ? who.id : null,
+    repeat: TASK_REPEAT[b.repeat] !== undefined ? b.repeat : 'none', notes: str(b.notes, 1000), status: TASK_STATUS.includes(b.status) ? b.status : 'todo' };
+}
+function addMonths(d, n) { const [y, m, day] = d.split('-').map(Number), last = new Date(y, m - 1 + n + 1, 0).getDate(); return ymd(new Date(y, m - 1 + n, Math.min(day, last))); }
+route('GET', '/api/tasks', ({ firm }) => ({
+  tasks: all(`SELECT t.*, c.name client, u.name assignee_name FROM tasks t LEFT JOIN clients c ON c.id=t.client_id LEFT JOIN users u ON u.id=t.assignee AND u.firm_id=t.firm_id
+    WHERE t.firm_id=? AND (t.status<>'done' OR t.done_at>=?) ORDER BY t.status='done', t.due IS NULL, t.due, t.id`, firm.id, new Date(Date.now() - 90 * 864e5).toISOString()),
+  users: all('SELECT id, name FROM users WHERE firm_id=? ORDER BY name', firm.id),
+  quota: quotaInfo(firm, 'tasks', openTasks(firm.id)),
+}));
+route('POST', '/api/tasks', ({ firm, body, user }) => {
+  needQuota(firm, 'tasks', openTasks(firm.id), 'open tasks');
+  const t = taskFields(firm, body), id = nextId('tasks');
+  run('INSERT INTO tasks(id,firm_id,client_id,title,due,assignee,status,repeat,notes,created_by,created_at,done_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
+    id, firm.id, t.client_id, t.title, t.due, t.assignee, t.status, t.repeat, t.notes, user.id, now(), t.status === 'done' ? now() : null);
+  return { id };
+});
+// Fields left out keep their value, so a quick status change sends only { status }.
+// Finishing a repeating task adds its next occurrence.
+route('PUT', '/api/tasks/:id', ({ firm, body, params, user }) => tx(() => {
+  const old = get('SELECT * FROM tasks WHERE id=? AND firm_id=?', Number(params.id), firm.id);
+  if (!old) throw new HttpError(404, 'Not found');
+  const keep = { title: old.title, client_id: old.client_id, due: old.due, assignee: old.assignee, repeat: old.repeat, notes: old.notes, status: old.status };
+  const t = taskFields(firm, Object.assign(keep, Object.fromEntries(Object.entries(body).filter(([k]) => k in keep))));
+  const finishing = t.status === 'done' && old.status !== 'done', reopening = t.status !== 'done' && old.status === 'done';
+  if (reopening) needQuota(firm, 'tasks', openTasks(firm.id), 'open tasks');
+  run('UPDATE tasks SET title=?,client_id=?,due=?,assignee=?,repeat=?,notes=?,status=?,done_at=? WHERE id=?', t.title, t.client_id, t.due, t.assignee, t.repeat, t.notes, t.status,
+    finishing ? now() : reopening ? null : old.done_at, old.id);
+  let next = null;
+  if (finishing && TASK_REPEAT[t.repeat] && t.due) {
+    next = nextId('tasks');
+    run('INSERT INTO tasks(id,firm_id,client_id,title,due,assignee,status,repeat,notes,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+      next, firm.id, t.client_id, t.title, addMonths(t.due, TASK_REPEAT[t.repeat]), t.assignee, 'todo', t.repeat, t.notes, user.id, now());
+  }
+  return { next };
+}));
+route('POST', '/api/tasks/checklist', ({ firm, body, user }) => tx(() => {
+  const c = get('SELECT * FROM clients WHERE id=? AND firm_id=?', Number(body.client_id), firm.id);
+  if (!c) bad('Choose one of your clients');
+  const month = monthOf(body.month), next = addMonths(month + '-01', 1).slice(0, 7), who = body.assignee ? get('SELECT id FROM users WHERE id=? AND firm_id=?', Number(body.assignee), firm.id) : null;
+  const items = [['Collect sales invoices, receipts and bank statements', 5], ['Record sales, purchases and expenses', 7], ['Reconcile the bank accounts', 8]];
+  if (c.has_employees) items.push(['Run payroll and remit SSS, PhilHealth and Pag-IBIG', 10], ['File and pay BIR Form 1601-C', 10]);
+  if (c.withholds_ewt) items.push(['File and pay BIR Form 0619-E / 1601-EQ', 10]);
+  items.push(['Review the trial balance and financial statements', 12], ['Send the monthly report to the client', 15]);
+  needQuota(firm, 'tasks', openTasks(firm.id), 'open tasks', items.length);
+  for (const [title, day] of items) run('INSERT INTO tasks(id,firm_id,client_id,title,due,assignee,status,repeat,notes,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+    nextId('tasks'), firm.id, c.id, `${title} (${month})`, `${next}-${pad(day)}`, who ? who.id : null, 'todo', 'none', '', user.id, now());
+  return { added: items.length };
+}));
+route('DELETE', '/api/tasks/:id', ({ firm, params }) => {
+  if (!run('DELETE FROM tasks WHERE id=? AND firm_id=?', Number(params.id), firm.id).changes) throw new HttpError(404, 'Not found');
+});
+
+/* client billing: the firm's own statements of account for its professional fees */
+const billsThisMonth = (firmId) => { const d = new Date(); return get('SELECT COUNT(*) n FROM fee_bills WHERE firm_id=? AND created_at>=?', firmId, new Date(d.getFullYear(), d.getMonth(), 1).toISOString()).n; };
+const EWT_RATES = [0, 1, 2, 5, 10, 15];
+const billOut = (b) => Object.assign(b, { items: JSON.parse(b.items).map((i) => ({ desc: i.desc, amount: P(i.amount) })), subtotal: P(b.subtotal), vat: P(b.vat), ewt: P(b.ewt), total: P(b.total) });
+route('GET', '/api/fees', ({ firm }) => {
+  const d = new Date(), m0 = ymd(new Date(d.getFullYear(), d.getMonth(), 1));
+  const bills = all('SELECT f.*, COALESCE(c.name, f.client_name) client FROM fee_bills f LEFT JOIN clients c ON c.id=f.client_id WHERE f.firm_id=? ORDER BY f.date DESC, f.id DESC LIMIT 1000', firm.id).map(billOut);
+  const sum = (rows) => Tax.r2(rows.reduce((a, b) => a + b.total, 0));
+  return { bills, firm: firm.name, quota: quotaInfo(firm, 'bills', billsThisMonth(firm.id)),
+    summary: { unpaid: sum(bills.filter((b) => !b.paid_at)), unpaid_count: bills.filter((b) => !b.paid_at).length, billed_month: sum(bills.filter((b) => b.date >= m0)), collected_month: sum(bills.filter((b) => b.paid_at && b.paid_at >= m0)) } };
+});
+route('POST', '/api/fees', ({ firm, body, user }) => tx(() => {
+  needQuota(firm, 'bills', billsThisMonth(firm.id), 'billing statements a month');
+  const c = get('SELECT id, name FROM clients WHERE id=? AND firm_id=?', Number(body.client_id), firm.id);
+  if (!c) bad('Choose one of your clients');
+  const date = needDate(body.date), due = body.due ? needDate(body.due) : null;
+  if (due && due < date) bad('The due date cannot be before the statement date');
+  const items = (Array.isArray(body.items) ? body.items : []).filter((i) => i && typeof i === 'object' && (str(i.desc) || Number(i.amount))).slice(0, 30)
+    .map((i) => { const amount = toC(i.amount), desc = str(i.desc, 200); if (!desc) bad('Every line needs a description'); if (amount <= 0) bad('Every line needs an amount greater than zero'); return { desc, amount }; });
+  if (!items.length) bad('Add at least one line');
+  const ewtRate = EWT_RATES.includes(Number(body.ewt_rate)) ? Number(body.ewt_rate) : 0;
+  const subtotal = items.reduce((a, i) => a + i.amount, 0), vat = body.vat ? Math.round(subtotal * 0.12) : 0, ewt = Math.round(subtotal * ewtRate / 100);
+  const y = date.slice(0, 4), n = (get("SELECT MAX(CAST(substr(no,10) AS INTEGER)) m FROM fee_bills WHERE firm_id=? AND no LIKE ?", firm.id, `SOA-${y}-%`).m || 0) + 1;
+  const id = nextId('fee_bills'), no = `SOA-${y}-${String(n).padStart(4, '0')}`;
+  run('INSERT INTO fee_bills(id,firm_id,client_id,client_name,no,date,due,items,subtotal,vat,ewt_rate,ewt,total,note,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+    id, firm.id, c.id, c.name, no, date, due, JSON.stringify(items), subtotal, vat, ewtRate, ewt, subtotal + vat - ewt, str(body.note, 500), user.id, now());
+  return { id, no };
+}));
+route('PUT', '/api/fees/:id', ({ firm, body, params }) => {
+  const b = get('SELECT * FROM fee_bills WHERE id=? AND firm_id=?', Number(params.id), firm.id);
+  if (!b) throw new HttpError(404, 'Not found');
+  if (body.paid) run('UPDATE fee_bills SET paid_at=?, paid_ref=? WHERE id=?', body.paid_at ? needDate(body.paid_at) : today(), str(body.paid_ref, 60), b.id);
+  else run('UPDATE fee_bills SET paid_at=NULL, paid_ref=NULL WHERE id=?', b.id);
+});
+route('DELETE', '/api/fees/:id', ({ firm, params }) => {
+  if (!run('DELETE FROM fee_bills WHERE id=? AND firm_id=?', Number(params.id), firm.id).changes) throw new HttpError(404, 'Not found');
+});
+
 /* ---------- Ganap (ganap.net) online payments: a signed webhook activates the plan automatically ---------- */
 db.exec('CREATE TABLE IF NOT EXISTS ganap_events(ref TEXT PRIMARY KEY, amount INTEGER NOT NULL, email TEXT, name TEXT, status TEXT NOT NULL, firm_id INTEGER, detail TEXT, created_at TEXT NOT NULL)');
 const ganapSecret = () => process.env.KWENTAKO_GANAP_SECRET || setting('ganap_secret');
@@ -1555,6 +1897,12 @@ const AUDIT = [
   ['POST', /^users$/, 'Added a team member'], ['DELETE', /^users\/(\d+)$/, 'Removed team member #$1'], ['POST', /^users\/(\d+)\/password$/, 'Reset the password of user #$1'], ['POST', /^password$/, 'Changed own password'],
   ['POST', /^billing\/pay$/, 'Submitted a plan payment'], ['POST', /^billing\/ganap$/, 'Started an online payment through Ganap'],['POST', /^owner\/payments\/(\d+)$/, 'Decided plan payment #$1'], ['PUT', /^owner\/firms\/(\d+)$/, 'Set the plan of firm #$1'],
   ['POST', /^owner\/firms\/(\d+)\/reset-password$/, 'Reset the admin password of firm #$1'], ['PUT', /^owner\/settings$/, 'Changed platform settings'],
+  ['POST', /^c\/\d+\/employees$/, 'Added an employee'], ['PUT', /^c\/\d+\/employees\/(\d+)$/, 'Edited employee #$1'], ['DELETE', /^c\/\d+\/employees\/(\d+)$/, 'Removed employee #$1'],
+  ['POST', /^c\/\d+\/payroll\/run$/, 'Ran payroll'], ['DELETE', /^c\/\d+\/payroll\/runs\/(\d+)$/, 'Deleted payroll run #$1'],
+  ['POST', /^c\/\d+\/assets$/, 'Added a fixed asset'], ['PUT', /^c\/\d+\/assets\/(\d+)$/, 'Edited fixed asset #$1'], ['DELETE', /^c\/\d+\/assets\/(\d+)$/, 'Deleted fixed asset #$1'],
+  ['POST', /^c\/\d+\/depreciation$/, 'Posted depreciation'], ['DELETE', /^c\/\d+\/depreciation\/(\d+)$/, 'Undid depreciation run #$1'],
+  ['POST', /^tasks$/, 'Added a task'], ['POST', /^tasks\/checklist$/, 'Added a month-end checklist'], ['PUT', /^tasks\/(\d+)$/, 'Updated task #$1'], ['DELETE', /^tasks\/(\d+)$/, 'Deleted task #$1'],
+  ['POST', /^fees$/, 'Created a billing statement'], ['PUT', /^fees\/(\d+)$/, 'Updated billing statement #$1'], ['DELETE', /^fees\/(\d+)$/, 'Deleted billing statement #$1'],
   ['POST', /^billing\/voucher$/, 'Redeemed a voucher'], ['POST', /^owner\/vouchers$/, 'Generated plan vouchers'], ['DELETE', /^owner\/vouchers\/(\d+)$/, 'Disabled voucher #$1'], ['POST', /^owner\/ganap\/.+$/, 'Matched or dismissed a Ganap payment'],
 ];
 if (!all('PRAGMA table_info(audit)').some((c) => c.name === 'client_name')) db.exec('ALTER TABLE audit ADD COLUMN client_name TEXT');
@@ -1634,7 +1982,10 @@ function firmData(firm) {
       accounts: rows('SELECT * FROM accounts WHERE client_id=?', c.id), contacts: rows('SELECT * FROM contacts WHERE client_id=?', c.id),
       journals: rows('SELECT * FROM journals WHERE client_id=?', c.id).map((j) => Object.assign(j, { lines: rows('SELECT account_id,debit,credit,recon_id FROM lines WHERE journal_id=?', j.id) })),
       sales: rows('SELECT * FROM sales WHERE client_id=?', c.id), purchases: rows('SELECT * FROM purchases WHERE client_id=?', c.id), payments: rows('SELECT * FROM payments WHERE client_id=?', c.id),
-      filings: rows('SELECT * FROM filings WHERE client_id=?', c.id), reconciliations: rows('SELECT * FROM recons WHERE client_id=?', c.id) })),
+      filings: rows('SELECT * FROM filings WHERE client_id=?', c.id), reconciliations: rows('SELECT * FROM recons WHERE client_id=?', c.id),
+      employees: rows('SELECT * FROM employees WHERE client_id=?', c.id), payroll_runs: rows('SELECT * FROM payruns WHERE client_id=?', c.id).map((r) => Object.assign(r, { payslips: rows('SELECT * FROM payslips WHERE run_id=?', r.id) })),
+      fixed_assets: rows('SELECT * FROM assets WHERE client_id=?', c.id), depreciation_runs: rows('SELECT * FROM deprs WHERE client_id=?', c.id).map((d) => Object.assign(d, { lines: rows('SELECT asset_id,amount FROM depr_lines WHERE depr_id=?', d.id) })) })),
+    tasks: rows('SELECT * FROM tasks WHERE firm_id=?', firm.id), billing_statements: rows('SELECT * FROM fee_bills WHERE firm_id=?', firm.id),
     activity_log: all(`${AUDIT_ROWS} ORDER BY a.id`, firm.id).map((a) => ({ at: a.at, user: a.user_name, client: a.client, action: a.action })),
     note: 'Amounts are in centavos. Times are in UTC.' };
 }
