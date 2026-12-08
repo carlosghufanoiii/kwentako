@@ -71,7 +71,8 @@ App Store Connect → app → **TestFlight** → **Internal Testing** → **+** 
 
 Nasa `store/` ang mga handang file:
 - `store/app-icon-1024.png`: ang icon (nasa build na rin)
-- `store/screenshots/*.png`: 6 na screenshot ng iPhone, 1320×2868, walang presyo. Kung gusto mo ng bago: `node store-shots.mjs`, tapos `powershell -File flatten-png.ps1 store/screenshots/*.png`.
+- `store/screenshots/*.png`: 6 na App Store image (1320×2868, iPhone 6.9"), may berdeng background, headline at phone frame, at walang presyo. I-upload sa **iPhone 6.9" Display**; tatanggapin ito ng Apple para sa lahat ng laki ng iPhone. Ayon sa pagkakasunod: Clients, Client overview, Financial reports, BIR tax, Dashboard, Calculators.
+- Kung gusto mo ng bago: `node store-shots.mjs` (kukunan ang app), `node store-frames.mjs` (lalagyan ng background at headline; ang mga headline ay nasa itaas ng file na ito), tapos `powershell -File flatten-png.ps1 store/screenshots/*.png`.
 
 **App Information**
 - Category: **Finance**. Secondary: **Business**.
