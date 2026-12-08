@@ -33,8 +33,11 @@
         <label class="check" style="font-size:13px"><input type="checkbox" name="agree"> <span>I agree to the <a href="/terms.html" target="_blank">Terms of Service</a> and the <a href="/privacy.html" target="_blank">Privacy Policy</a></span></label>
         <label class="check" style="font-size:13px"><input type="checkbox" name="marketing"> <span>Send me tips, updates and offers about KwentaKo by email or SMS. Optional; you can stop them any time.</span></label>
       </div>
+      <div class="note" id="authNote" hidden></div>
       <label>Email<input name="email" type="email" required autocomplete="email"></label>
-      <label>Password<input name="password" type="password" required minlength="8" autocomplete="current-password"></label>
+      <label id="otpRow" hidden>Code from your email<input name="otp" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" placeholder="6 digits" disabled required></label>
+      <label id="pwRow"><span id="pwLabel">Password</span><input name="password" type="password" required minlength="8" autocomplete="current-password"></label>
+      <p class="forgot" id="forgotP" hidden><a href="#" id="forgotLink">Forgot password?</a></p>
       <div id="captchaBox" style="min-height:65px;margin:6px 0" hidden></div>
       <div class="err" id="authErr"></div>
       <button class="btn big" id="authBtn">Create account</button>

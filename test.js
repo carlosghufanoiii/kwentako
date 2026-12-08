@@ -981,6 +981,96 @@ async function envCheck() {
   assert.equal((await OK('GET', '/api/export', null, l2.cookie)).users[0].marketing, 1);                               // in the firm's own data copy too
   }
   t('leads: optional mobile and source at sign-up, separate consent to offers that the person can change, owner-only list');
+
+  // email codes for passwords (SMTP, e.g. Purelymail), against a stand-in mail server on this computer
+  {
+  const net = require('node:net'), mails = [];
+  const smtp = net.createServer((s) => {
+    let buf = '', inData = false, msg = '', auth = '';
+    s.write('220 test ESMTP\r\n');
+    s.on('data', (d) => {
+      buf += d; let i;
+      while ((i = buf.indexOf('\r\n')) >= 0) {
+        const line = buf.slice(0, i); buf = buf.slice(i + 2);
+        if (inData) { if (line === '.') { inData = false; mails.push({ auth, msg }); msg = ''; s.write('250 queued\r\n'); } else msg += line.replace(/^\./, '') + '\n'; continue; }
+        const c = line.slice(0, 4).toUpperCase();
+        if (c === 'EHLO') s.write('250-test\r\n250 AUTH PLAIN\r\n');
+        else if (c === 'AUTH') { auth = Buffer.from(line.slice(11), 'base64').toString(); s.write(auth.endsWith('\0good-pass') ? '235 ok\r\n' : '535 bad credentials\r\n'); }
+        else if (c === 'MAIL' || c === 'RCPT') s.write('250 ok\r\n');
+        else if (c === 'DATA') { inData = true; s.write('354 go\r\n'); }
+        else if (c === 'QUIT') { s.write('221 bye\r\n'); s.end(); }
+        else s.write('500 what\r\n');
+      }
+    });
+    s.on('error', () => {});
+  });
+  await new Promise((r) => smtp.listen(0, '127.0.0.1', r));
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const waitMail = async (count) => { for (let i = 0; i < 150 && mails.length < count; i++) await sleep(20); assert.equal(mails.length, count); return mails[count - 1]; };
+  const textOf = (m) => Buffer.from(m.msg.split('Content-Transfer-Encoding: base64\n\n')[1].split('\n--')[0].replace(/\n/g, ''), 'base64').toString();
+  const toOf = (m) => (m.msg.match(/^To: <(.+)>$/m) || [])[1];
+  const codeOf = (m) => textOf(m).match(/\n(\d{6})\n/)[1];
+  const other = (code) => (code === '111111' ? '222222' : '111111');
+  // off until the mailbox is set: passwords change with the current password only, and no "Forgot password?"
+  assert.equal((await OK('GET', '/api/captcha', null, null)).mail, false);
+  assert.equal((await H('POST', '/api/password/forgot', { email: 'x@y.ph' }, null, { 'X-Forwarded-For': '10.89.9.9' }, pub2)).status, 400);
+  Object.assign(process.env, { KWENTAKO_SMTP_HOST: '127.0.0.1', KWENTAKO_SMTP_PORT: String(smtp.address().port), KWENTAKO_SMTP_SECURE: 'none', KWENTAKO_SMTP_USER: 'noreply@kwentako.test', KWENTAKO_SMTP_PASS: 'good-pass' });
+  assert.equal((await OK('GET', '/api/captcha', null, null)).mail, true);
+  const r1 = await H('POST', '/api/register', { firm: 'Mail Firm', name: 'Mia Cruz', email: 'mia@mail.ph', password: 'password-123', agree: true }, null, { 'X-Forwarded-For': '10.89.0.1' }, pub2);
+  assert.equal(r1.status, 200);
+  let mia = r1.cookie;
+  assert.equal((await OK('GET', '/api/me', null, mia)).mail, true);
+  // change password while signed in: current password, then the emailed code
+  assert.match((await H('POST', '/api/password', { current: 'password-123', password: 'new-pass-456' }, mia)).data.error, /code/);
+  assert.match((await H('POST', '/api/password', { current: 'wrong-one', password: 'new-pass-456', otp: '123456' }, mia)).data.error, /Current password is wrong/);
+  const sent = await OK('POST', '/api/password/otp', {}, mia);
+  assert.match(sent.sent_to, /^m\*+@mail\.ph$/);                                                       // the address is masked
+  let m = await waitMail(1);
+  assert.equal(toOf(m), 'mia@mail.ph'); assert.equal(m.auth, '\0noreply@kwentako.test\0good-pass');
+  assert.match(m.msg, /^From: KwentaKo <noreply@kwentako\.test>$/m);
+  const code = codeOf(m);
+  assert.match((await H('POST', '/api/password', { current: 'password-123', password: 'new-pass-456', otp: other(code) }, mia)).data.error, /code is wrong/);
+  const second = (await H('POST', '/api/login', { email: 'mia@mail.ph', password: 'password-123' }, null, { 'X-Forwarded-For': '10.89.0.1' }, pub2)).cookie;
+  const ch = await H('POST', '/api/password', { current: 'password-123', password: 'new-pass-456', otp: code }, mia);
+  assert.equal(ch.status, 200); mia = ch.cookie;
+  assert.equal((await H('GET', '/api/me', null, second)).status, 401);                                    // other sign-ins end
+  assert.match((await waitMail(2)).msg, /^Subject: Your KwentaKo password was changed$/m);               // a notice to the account's email
+  assert.match((await H('POST', '/api/password', { current: 'new-pass-456', password: 'another-pass-1', otp: code }, mia)).data.error, /expired or was not requested/); // a code works once
+  // forgot password: the same answer for an email with no account, and nothing is sent to it
+  const fg = (email, ip = '10.89.0.2') => H('POST', '/api/password/forgot', { email }, null, { 'X-Forwarded-For': ip }, pub2);
+  const none = await fg('nobody@mail.ph');
+  assert.deepEqual([none.status, none.data], [200, { ok: true }]);
+  await sleep(150); assert.equal(mails.length, 2);
+  const yes = await fg('MIA@mail.ph');
+  assert.deepEqual([yes.status, yes.data], [200, { ok: true }]);
+  m = await waitMail(3); assert.equal(toOf(m), 'mia@mail.ph'); assert.match(textOf(m), /reset your KwentaKo password/);
+  const rs = (body) => H('POST', '/api/password/reset', Object.assign({ email: 'mia@mail.ph' }, body), null, { 'X-Forwarded-For': '10.89.0.3' }, pub2);
+  assert.match((await rs({ otp: codeOf(m), password: 'short' })).data.error, /at least 8/);                // checked before the code is used up
+  for (let i = 0; i < 5; i++) assert.match((await rs({ otp: other(codeOf(m)), password: 'reset-pass-789' })).data.error, /code is wrong/);
+  assert.match((await rs({ otp: codeOf(m), password: 'reset-pass-789' })).data.error, /Too many wrong codes/); // five wrong tries and the code is dead
+  await fg('mia@mail.ph'); m = await waitMail(4);
+  const done = await rs({ otp: codeOf(m), password: 'reset-pass-789' });
+  assert.equal(done.status, 200);
+  assert.equal((await OK('GET', '/api/me', null, done.cookie)).user.email, 'mia@mail.ph');               // signed in on this device
+  assert.equal((await H('GET', '/api/me', null, mia)).status, 401);                                       // the old sign-in ended
+  assert.equal((await H('POST', '/api/login', { email: 'mia@mail.ph', password: 'reset-pass-789' }, null, { 'X-Forwarded-For': '10.89.0.1' }, pub2)).status, 200);
+  assert.match((await waitMail(5)).msg, /^Subject: Your KwentaKo password was changed$/m);
+  assert.ok((await logOf(done.cookie)).some((a) => a.startsWith('Reset own password with an email code')));
+  await fg('mia@mail.ph'); await waitMail(6);
+  await fg('mia@mail.ph'); await sleep(150);
+  assert.equal(mails.length, 6);                                                                          // at most 3 codes per email in 15 minutes
+  // the owner checks the mailbox from the Owner Console
+  assert.equal((await H('POST', '/api/owner/mail-test', {}, done.cookie)).status, 403);
+  const ownEmail = (await OK('GET', '/api/me', null, own)).user.email;
+  assert.equal((await OK('POST', '/api/owner/mail-test', {}, own)).sent_to, ownEmail);
+  assert.equal(toOf(await waitMail(7)), ownEmail);
+  process.env.KWENTAKO_SMTP_PASS = 'wrong-pass';
+  const bad = await H('POST', '/api/owner/mail-test', {}, own);
+  assert.equal(bad.status, 502); assert.match(bad.data.error, /Sending failed: sign-in to the mail server refused: 535/);
+  for (const k of ['KWENTAKO_SMTP_HOST', 'KWENTAKO_SMTP_PORT', 'KWENTAKO_SMTP_SECURE', 'KWENTAKO_SMTP_USER', 'KWENTAKO_SMTP_PASS']) delete process.env[k];
+  await new Promise((r) => smtp.close(r));
+  }
+  t('email codes: change password needs a code from the email, forgot password without telling which emails exist, tries and send limits, owner test email');
   publicServer.close();
 
   console.log(`\nAll ${n} test groups passed.`);

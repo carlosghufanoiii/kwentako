@@ -104,21 +104,32 @@ const names = (kind) => S.contacts.filter((k) => k.kind === kind).map((k) => k.n
 async function loadClientData() { [S.accounts, S.contacts] = await Promise.all([api('GET', C('/accounts')), api('GET', C('/contacts'))]); }
 
 /* ---------- auth ---------- */
-let authMode = 'register';
-function setAuthMode(m) {
+let authMode = 'register', mailOn = false;
+// modes: register, login, forgot (email a code), reset (code + new password)
+function setAuthMode(m, note) {
   authMode = m;
+  const pw = Q('#authForm [name=password]'), otp = Q('#authForm [name=otp]');
   Q('#regOnly').hidden = m !== 'register';
-  Q('#authTitle').textContent = m === 'register' ? 'Create your free account' : 'Sign in to KwentaKo';
-  Q('#authBtn').textContent = m === 'register' ? 'Create account' : 'Sign in';
-  Q('#authSwitch').textContent = m === 'register' ? 'Already have an account? Sign in' : 'New here? Create a free account';
+  Q('#authTitle').textContent = { register: 'Create your free account', login: 'Sign in to KwentaKo', forgot: 'Forgot your password?', reset: 'Set a new password' }[m];
+  Q('#authBtn').textContent = { register: 'Create account', login: 'Sign in', forgot: 'Email me a code', reset: 'Save new password and sign in' }[m];
+  Q('#authSwitch').textContent = m === 'register' ? 'Already have an account? Sign in' : m === 'login' ? 'New here? Create a free account' : 'Back to sign in';
+  Q('#pwRow').hidden = pw.disabled = m === 'forgot';
+  Q('#otpRow').hidden = otp.disabled = m !== 'reset';
+  Q('#pwLabel').textContent = m === 'reset' ? 'New password (8+ characters)' : 'Password';
+  pw.autocomplete = m === 'login' ? 'current-password' : 'new-password';
+  if (m === 'reset') { pw.value = ''; otp.value = ''; }
+  Q('#forgotP').hidden = !(m === 'login' && mailOn);
+  Q('#authNote').hidden = !note; Q('#authNote').textContent = note || '';
   Q('#authErr').textContent = '';
 }
+Q('#forgotLink').onclick = (e) => { e.preventDefault(); setAuthMode('forgot', 'Enter the email you sign in with. We will email you a 6-digit code to set a new password.'); Q('#authForm [name=email]').focus(); };
 QA('[data-auth]').forEach((b) => (b.onclick = () => { setAuthMode(b.dataset.auth); Q('#authForm input:not([hidden])').focus(); Q('#authForm').scrollIntoView({ behavior: 'smooth', block: 'center' }); }));
-Q('#authSwitch').onclick = (e) => { e.preventDefault(); setAuthMode(authMode === 'register' ? 'login' : 'register'); };
+Q('#authSwitch').onclick = (e) => { e.preventDefault(); setAuthMode(authMode === 'login' ? 'register' : 'login'); };
 // "I am human" check (Cloudflare Turnstile): shown only when the server has it switched on
 let captchaId = null;
 async function setupCaptcha() {
-  let site = ''; try { site = (await api('GET', '/api/captcha')).site_key; } catch { /* older server: no check */ }
+  let site = ''; try { const r = await api('GET', '/api/captcha'); site = r.site_key; mailOn = !!r.mail; } catch { /* older server: no check */ }
+  Q('#forgotP').hidden = !(authMode === 'login' && mailOn);
   if (!site) return;
   const box = Q('#captchaBox'); box.hidden = false;
   try {
@@ -133,8 +144,16 @@ Q('#authForm').onsubmit = async (e) => {
     v.captcha = captchaId === -1 ? '' : window.turnstile.getResponse(captchaId) || '';
     if (!v.captcha) { Q('#authErr').textContent = 'Please complete the "I am human" check first.'; return; }
   }
-  try { await api('POST', authMode === 'register' ? '/api/register' : '/api/login', v); location.hash = '#/dashboard'; await boot(); }
-  catch (err) { Q('#authErr').textContent = err.message; if (captchaId !== null && captchaId !== -1) window.turnstile.reset(captchaId); } // each check works once
+  const again = () => { if (captchaId !== null && captchaId !== -1) window.turnstile.reset(captchaId); }; // each check works once
+  try {
+    if (authMode === 'forgot') {
+      await api('POST', '/api/password/forgot', { email: v.email, captcha: v.captcha }); again();
+      return setAuthMode('reset', `If ${v.email} has a KwentaKo account, a 6-digit code is on its way to it. It expires in 10 minutes. Check your spam folder too.`);
+    }
+    if (authMode === 'reset') { await api('POST', '/api/password/reset', v); location.hash = '#/dashboard'; await boot(); return toast('Password changed. You are signed in.'); }
+    await api('POST', authMode === 'register' ? '/api/register' : '/api/login', v); location.hash = '#/dashboard'; await boot();
+  }
+  catch (err) { Q('#authErr').textContent = err.message; again(); }
 };
 
 /* ---------- shell ---------- */
@@ -1216,8 +1235,17 @@ function teamExtras(admin) {
       <div class="bar" style="justify-content:flex-start"><button class="btn ghost" id="dataExp">Download all data</button>${S.me.firm.owner_firm ? '' : '<button class="btn danger" id="dataDel">Delete firm account</button>'}</div></div>` : '');
 }
 function bindTeamExtras(users) {
-  Q('#pwMe').onclick = () => openForm({ title: 'Change my password', submit: 'Change password', fields: [{ k: 'current', label: 'Current password', type: 'password', req: true, full: true }, { k: 'password', label: `New password (${S.me.user.is_owner ? 12 : 8}+ characters)`, type: 'password', req: true, full: true }],
-    onSubmit: async (v) => { await api('POST', '/api/password', v); toast('Password changed'); } });
+  Q('#pwMe').onclick = async () => {
+    const fields = [{ k: 'current', label: 'Current password', type: 'password', req: true, full: true }, { k: 'password', label: `New password (${S.me.user.is_owner ? 12 : 8}+ characters)`, type: 'password', req: true, full: true }];
+    let sentTo = '';
+    if (S.me.mail) {
+      const b = Q('#pwMe'); b.disabled = true;
+      try { sentTo = (await api('POST', '/api/password/otp', {})).sent_to; }
+      catch (err) { return toast(err.message); } finally { b.disabled = false; }
+      fields.unshift({ k: 'otp', label: `Code we emailed to ${sentTo} (6 digits, expires in 10 minutes)`, req: true, full: true });
+    }
+    openForm({ title: 'Change my password', submit: 'Change password', fields, onSubmit: async (v) => { await api('POST', '/api/password', v); toast('Password changed'); } });
+  };
   QA('[data-rp]').forEach((b) => (b.onclick = () => { const u = users.find((x) => x.id == b.dataset.rp);
     openForm({ title: `Reset password — ${u.name}`, submit: 'Set password', fields: [{ k: 'password', label: 'New temporary password (8+ characters)', type: 'password', req: true, full: true, hint: 'Tell them this password; they can change it under Team.' }],
       onSubmit: async (v) => { await api('POST', `/api/users/${u.id}/password`, v); toast('Password reset'); } }); }));
@@ -1385,6 +1413,9 @@ VIEWS.owner = async () => {
       <form id="gn" class="grid"><label>Project UUID<input name="ganap_project" value="${esc(o.settings.ganap_project)}" autocomplete="off"></label><label>Secret key<input name="ganap_secret" type="password" autocomplete="off" placeholder="${o.ganap.secret_set ? 'saved — leave blank to keep' : 'paste from Ganap'}"></label><div><button class="btn">Save</button></div></form>
       ${o.ganap.events.length ? `<h3 style="margin-top:16px">Ganap notices waiting for your decision</h3><p class="muted" style="margin:4px 0 10px">Nothing was activated for these. Check each one in your Ganap account, then match it to a firm or dismiss it.</p>` + table([{ t: 'Date', f: (e) => esc(e.created_at.slice(0, 10)) }, { t: 'Ganap ref', f: (e) => esc(e.ref) }, { t: 'Payer', f: (e) => `${esc(e.name || '-')}<div class="muted">${esc(e.email || '')}</div>` }, { t: 'Amount', n: 1, f: (e) => peso(e.amount) }, { t: 'Why', f: (e) => (e.status === 'ignored' ? '<span class="pill amber">not marked paid</span> ' : '') + esc(e.detail) },
         { t: '', f: (e) => `<button class="btn small" data-gm="${esc(e.ref)}">Match</button> <button class="btn ghost small" data-gd="${esc(e.ref)}">Dismiss</button>` }], o.ganap.events) : ''}</div>
+    <div class="card" style="margin-bottom:16px"><h3>Email (password codes) <span class="pill ${S.me.mail ? '' : 'amber'}">${S.me.mail ? 'set up' : 'not set up'}</span></h3>
+      <p class="muted" style="margin:6px 0 12px">${S.me.mail ? 'Password changes need a 6-digit code sent to the person\'s email, and "Forgot password?" is on the sign-in page. Send yourself a test to check the mailbox.' : 'On the host, set <b>KWENTAKO_SMTP_USER</b> (the mailbox, e.g. noreply@ your domain) and <b>KWENTAKO_SMTP_PASS</b> (its password) to turn on email codes for password changes and "Forgot password?". Purelymail works with the defaults.'}</p>
+      ${S.me.mail ? '<button class="btn ghost" id="mailTest">Send me a test email</button>' : ''}</div>
     <div class="card" style="margin-bottom:16px"><h3>Vouchers</h3><p class="muted" style="margin:6px 0 12px">A voucher turns on a paid plan without a payment: for promos, partners, refunds or test accounts. Each code works once. The customer enters it under Plan &amp; Billing.</p>
       <form id="vg" class="grid"><label>Plan<select name="plan"><option value="pro">Pro</option><option value="firm">Firm</option></select></label><label>Months<input name="months" type="number" min="1" max="36" step="1" value="1" required></label>
       <label>How many codes<input name="count" type="number" min="1" max="50" step="1" value="1" required></label><label>Expires (optional)<input name="expires" type="date"></label>
@@ -1409,6 +1440,10 @@ VIEWS.owner = async () => {
     } catch (err) { toast(err.message); }
   }));
   Q('#lg').onsubmit = async (e) => { e.preventDefault(); await api('PUT', '/api/owner/settings', Object.fromEntries(new FormData(e.target))); toast('Saved'); };
+  if (Q('#mailTest')) Q('#mailTest').onclick = async (e) => {
+    e.target.disabled = true;
+    try { const r = await api('POST', '/api/owner/mail-test', {}); toast(`Test email sent to ${r.sent_to} from ${r.from}`); } catch (err) { toast(err.message); } finally { e.target.disabled = false; }
+  };
   QA('[data-fpw]').forEach((b) => (b.onclick = async () => { const f = o.firms.find((x) => x.id == b.dataset.fpw); if (!confirm(`Reset the admin password of ${f.name}? Their current password stops working.`)) return;
     try { const r = await api('POST', `/api/owner/firms/${f.id}/reset-password`, {}); modal(`<h2>Temporary password</h2><p>Give this to <b>${esc(r.name)}</b> (${esc(r.email)}) through a channel you trust. It is shown only once.</p><div class="info" style="font-size:20px;font-weight:700;letter-spacing:1px;user-select:all">${esc(r.temp)}</div><p class="muted">They should change it under Team after signing in.</p><div class="actions"><button class="btn" data-close>Done</button></div>`); } catch (err) { toast(err.message); } }));
   Q('#gs').onsubmit = async (e) => { e.preventDefault(); await api('PUT', '/api/owner/settings', Object.fromEntries(new FormData(e.target))); toast('Saved'); };

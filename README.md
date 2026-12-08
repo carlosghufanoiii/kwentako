@@ -86,7 +86,7 @@ Lahat ng rate at table ay nasa `public/tax.js` (TRAIN 2023+, CREATE, EOPT, RR 11
 - Ang mga deadline ay regular na BIR calendar (manual/eBIRForms); walang eFPS staggered dates. Inililipat sa Lunes ang tumatapat sa Sabado o Linggo, pero hindi pa kasama ang holidays at BIR extensions.
 - Ang 2307 ay data sheet, hindi ang opisyal na BIR form layout. Walang DAT export para sa taunang Alphalist (1604-C at 1604-E); deadline lang nila ang nasa tracker.
 - Buwanan lang ang payroll (walang semi-monthly o weekly run), walang 13th month run, at walang DAT file ng alphalist. Walang inventory module.
-- Walang sariling "forgot password" sa email at walang email verification: ang firm admin o ang owner ang nagre-reset ng password.
+- Walang email verification sa sign-up. Ang "Forgot password?" sa email ay gumagana lang kapag naka-set ang mailbox (tingnan ang **Email codes para sa password**); kung wala, ang firm admin o ang owner ang nagre-reset ng password.
 - Ang online payment sa Ganap ay hindi pa nasusubok sa totoong bayad; laging gumagana ang GCash reference + manual approval.
 - Isang server at isang SQLite file lang ang takbo nito (walang maraming instance). Sa cloud, kailangan ng persistent disk; tingnan ang "Pag-deploy".
 
@@ -185,6 +185,28 @@ Sa menu ng owner, **Platform → Leads**: lahat ng nag-sign up (maliban sa owner
 - Sa sign-up, optional ang mobile number at ang "How did you hear about KwentaKo?". Hiwalay at hindi naka-tick ang "Send me tips, updates and offers" (pahintulot sa marketing, Data Privacy Act). Mababago ito ng user sa My Profile.
 - Promotions at offers ay para lang sa may **Offers: Yes**. Ang iba ay puwedeng padalhan ng service notice tungkol sa sarili nilang account.
 
+## Email codes para sa password (Purelymail o ibang SMTP)
+
+Kapag naka-set ang mailbox sa host:
+
+- **Change my password** (Team): bukod sa current password, kailangan ang 6-digit code na ipinadala sa email ng account.
+- **Forgot password?** sa sign-in: email lang ang ilalagay, may code na darating, tapos bagong password at naka-sign in na. Pareho ang sagot kahit walang account ang email, kaya hindi malalaman ng iba kung sino ang naka-register.
+- Ang code ay 10 minuto lang, isang beses lang magagamit, at patay na pagkatapos ng 5 maling subok. Hanggang 3 code bawat email sa loob ng 15 minuto. Hash lang ng code ang naka-save.
+- Pagkatapos ng palit o reset: tapos lahat ng ibang sign-in, at may notice sa email ng account ("Your KwentaKo password was changed").
+- Owner Console → **Email (password codes)**: status at **Send me a test email**.
+
+Mga env sa host:
+
+| Env | Kailangan | Default |
+|---|---|---|
+| `KWENTAKO_SMTP_USER` | oo | — (ang mailbox, hal. `noreply@magia.ph`) |
+| `KWENTAKO_SMTP_PASS` | oo | — (password ng mailbox) |
+| `KWENTAKO_SMTP_HOST` | hindi | `smtp.purelymail.com` |
+| `KWENTAKO_SMTP_PORT` | hindi | `465` (TLS); `587` ay STARTTLS |
+| `KWENTAKO_MAIL_FROM` | hindi | kapareho ng `KWENTAKO_SMTP_USER` |
+
+Kung wala ang user at pass, gumagana pa rin ang lahat gaya ng dati (current password lang, walang "Forgot password?"). Ilagay ang password ng mailbox sa env ng host lang, hindi sa code o sa repo. Sa Purelymail, i-set ang SPF/DKIM/DMARC ng domain para hindi mapunta sa spam ang mga code. May mga libreng hosting na hinaharang ang outbound SMTP (465/587); kung pumalya ang test email doon, kailangan ng bayad na instance.
+
 ## Compliance (Pilipinas)
 
 Mga naka-built in para sa Data Privacy Act (RA 10173) at maayos na bookkeeping:
@@ -193,7 +215,7 @@ Mga naka-built in para sa Data Privacy Act (RA 10173) at maayos na bookkeeping:
 - **Terms at Privacy pages** – `/terms.html` at `/privacy.html`. Ang pangalan, address, email at Data Protection Officer ay galing sa **Owner Console → Operator details**. Punan bago mag-live.
 - **Activity Log** (firm admin) – bawat pagbabago: sino, kailan, aling client. Table `audit`.
 - **Books lock** – sa Journal & Books, i-lock ang period na na-file na; hindi na madadagdagan o mabubura ang entries na may petsang sakop nito hanggang i-unlock ng admin.
-- **Password** – Team → Change my password; admin ang nagre-reset ng staff; ang owner ang nagre-reset ng admin ng isang firm (Owner Console → Reset password, isang beses lang ipinapakita ang temporary password).
+- **Password** – Team → Change my password (may code sa email kapag naka-set ang mailbox), "Forgot password?" sa sign-in; admin ang nagre-reset ng staff; ang owner ang nagre-reset ng admin ng isang firm (Owner Console → Reset password, isang beses lang ipinapakita ang temporary password).
 - **Data ng firm** – Team → Download all data (JSON) at Delete firm account (kailangan ang pangalan ng firm at password).
 - **Sign-in** – may limit ang maling password bawat IP at bawat account (20 mali sa loob ng 15 minuto bago ma-pause ang account; hindi apektado ang IP na dati nang naka-sign in nang tama). Naka-log sa Activity Log ang bawat sign-in mula sa internet kasama ang IP. Ang password ng platform owner ay dapat 12 character o higit pa.
 - **Backup** – awtomatiko sa `data/backups/kwentako-YYYY-MM-DD.db`, itinatago ang pinakabagong 14 at binubura ang lampas 30 araw. Kopyahin din sa ibang lugar (ibang drive o cloud) dahil nasa iisang PC lang ito.

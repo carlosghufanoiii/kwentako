@@ -349,3 +349,8 @@ tr.tot td{background:var(--surface-3)}
   #toast{bottom:86px}
 }
 .auth .opt{font-weight:500;color:var(--muted);font-size:11.5px;margin-left:4px}
+/* forgot password, email codes */
+.auth .forgot{margin:-4px 0 8px;text-align:right;font-size:13px}
+.auth .note{background:var(--soft,#e5f6ef);border-radius:10px;padding:10px 12px;font-size:13px;margin:0 0 10px}
+.auth input[name=otp],.otp-in{letter-spacing:6px;font-size:18px;font-weight:700}
+.auth input[name=otp]::placeholder{letter-spacing:normal;font-size:14px;font-weight:400}

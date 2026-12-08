@@ -616,7 +616,7 @@ publicServer = http.createServer(handle);
 for (const s of [server, publicServer]) s.timeout = 120000; // a connection with nothing moving for 2 minutes is closed, so stalled visitors cannot pile up
 
 /* ---------- auth ---------- */
-route('GET', '/api/captcha', () => ({ site_key: CAPTCHA_SECRET ? CAPTCHA_SITE : '' }), { public: true });
+route('GET', '/api/captcha', () => ({ site_key: CAPTCHA_SECRET ? CAPTCHA_SITE : '', mail: mailReady() }), { public: true });
 route('POST', '/api/register', async ({ body, res, req }) => {
   throttle('reg:' + ipKey(clientIp(req)));
   if (recent('reg-all').length >= REG_ALL) throw new HttpError(429, 'Many accounts are being created right now. Please try again in a few minutes.'); // no flood of sign-ups can fill the disk
@@ -672,7 +672,7 @@ route('GET', '/api/me', ({ user, firm, req }) => {
   const plan = planOf(firm);
   return { user: { id: user.id, name: user.name, email: user.email, role: user.role, is_owner: !!user.is_owner, phone: user.phone || '', position: user.position || '', marketing: !!user.marketing },
     firm: { id: firm.id, name: firm.name, address: firm.address || '', plan: plan.key, plan_name: plan.name, plan_expires: plan.key === 'free' ? null : firm.plan_expires, owner_firm: holdsOwner(firm.id) },
-    limits: { clients: plan.clients, users: plan.users, tx: plan.tx }, features: plan.features, quota: plan.quota, usage: usage(firm.id), seen_from: clientIp(req) };
+    limits: { clients: plan.clients, users: plan.users, tx: plan.tx }, features: plan.features, quota: plan.quota, mail: mailReady(), usage: usage(firm.id), seen_from: clientIp(req) };
 });
 
 /* ---------- team ---------- */
@@ -1935,6 +1935,7 @@ const AUDIT = [
   ['POST', /^c\/\d+\/depreciation$/, 'Posted depreciation'], ['DELETE', /^c\/\d+\/depreciation\/(\d+)$/, 'Undid depreciation run #$1'],
   ['POST', /^tasks$/, 'Added a task'], ['POST', /^tasks\/checklist$/, 'Added a month-end checklist'], ['PUT', /^tasks\/(\d+)$/, 'Updated task #$1'], ['DELETE', /^tasks\/(\d+)$/, 'Deleted task #$1'],
   ['POST', /^fees$/, 'Created a billing statement'], ['PUT', /^fees\/(\d+)$/, 'Updated billing statement #$1'], ['DELETE', /^fees\/(\d+)$/, 'Deleted billing statement #$1'],
+  ['POST', /^password\/otp$/, 'Asked for an email code to change the password'], ['POST', /^owner\/mail-test$/, 'Sent a test email'],
   ['POST', /^billing\/voucher$/, 'Redeemed a voucher'], ['POST', /^owner\/vouchers$/, 'Generated plan vouchers'], ['DELETE', /^owner\/vouchers\/(\d+)$/, 'Disabled voucher #$1'], ['POST', /^owner\/ganap\/.+$/, 'Matched or dismissed a Ganap payment'],
 ];
 if (!all('PRAGMA table_info(audit)').some((c) => c.name === 'client_name')) db.exec('ALTER TABLE audit ADD COLUMN client_name TEXT');
@@ -1987,9 +1988,164 @@ function setPassword(userId, pw) {
 route('POST', '/api/password', ({ user, body, req, res }) => {
   throttle('pw:' + user.id);
   if (!checkPass(pwOf(body.current), user.pass)) bad('Current password is wrong');
+  if (mailReady()) { // with email set up, a code sent to the account's email is needed as well
+    const pw = pwOf(body.password);
+    if (pw.length < (user.is_owner ? OWNER_PW : 8)) bad(user.is_owner ? `The platform owner's password must be at least ${OWNER_PW} characters` : 'Password must be at least 8 characters');
+    useOtp('pw:' + user.id, body.otp);
+  }
   setPassword(user.id, body.password);
   startSession(req, res, user.id); // this device stays signed in, on a new cookie
+  mailPwNotice(user);
 });
+/* ---------- email (SMTP, e.g. Purelymail) and one-time codes for passwords ----------
+   Set on the host: KWENTAKO_SMTP_USER and KWENTAKO_SMTP_PASS (the mailbox, e.g. noreply@magia.ph, and its password).
+   Optional: KWENTAKO_SMTP_HOST (smtp.purelymail.com), KWENTAKO_SMTP_PORT (465), KWENTAKO_MAIL_FROM (the mailbox).
+   Without them, passwords change as before (current password only) and "Forgot password?" is not offered. */
+function mailCfg() {
+  const e = process.env, host = String(e.KWENTAKO_SMTP_HOST || 'smtp.purelymail.com').trim(), port = Number(e.KWENTAKO_SMTP_PORT) || 465;
+  const local = host === '127.0.0.1' || host === 'localhost'; // plain, unencrypted SMTP only to this computer (the tests)
+  const secure = e.KWENTAKO_SMTP_SECURE === 'none' && local ? 'none' : port === 465 ? 'tls' : 'starttls';
+  const user = String(e.KWENTAKO_SMTP_USER || '').trim(), pass = String(e.KWENTAKO_SMTP_PASS || '');
+  return { host, port, secure, user, pass, from: String(e.KWENTAKO_MAIL_FROM || user).trim() };
+}
+const mailReady = () => { const c = mailCfg(); return !!(c.user && c.pass && /^[^@\s<>]+@[^@\s<>]+$/.test(c.from)); };
+// A small SMTP client: implicit TLS (465) or STARTTLS (587), AUTH PLAIN, one message to one address.
+async function smtpSend(cfg, to, message) {
+  const tls = require('node:tls'), net = require('node:net');
+  let sock, buf = '', lines = [], wake = null, dead = null;
+  const queue = [], poke = () => { if (wake) { const w = wake; wake = null; w(); } };
+  const attach = (s) => {
+    s.setTimeout(20000, () => s.destroy(new Error('the mail server did not answer in time')));
+    s.on('data', (d) => {
+      buf += d.toString('utf8'); let i;
+      while ((i = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, i).replace(/\r$/, ''); buf = buf.slice(i + 1); lines.push(line);
+        if (!/^\d{3}-/.test(line)) { queue.push({ code: Number(line.slice(0, 3)), text: lines.join(' | ') }); lines = []; poke(); }
+      }
+    });
+    s.on('error', (e) => { dead = e; poke(); }); s.on('close', () => { dead = dead || new Error('the mail server closed the connection'); poke(); });
+  };
+  const next = async () => { while (!queue.length) { if (dead) throw dead; await new Promise((r) => (wake = r)); } return queue.shift(); };
+  const cmd = async (line, ok, label) => { if (line != null) sock.write(line + '\r\n'); const r = await next(); if (!ok.includes(r.code)) throw new Error(`${label || line.split(' ')[0]} refused: ${r.text.slice(0, 200)}`); return r; };
+  sock = await new Promise((ok, no) => {
+    const s = cfg.secure === 'tls' ? tls.connect({ host: cfg.host, port: cfg.port, servername: cfg.host }) : net.connect({ host: cfg.host, port: cfg.port });
+    s.once(cfg.secure === 'tls' ? 'secureConnect' : 'connect', () => ok(s)); s.once('error', no);
+  });
+  attach(sock);
+  try {
+    await cmd(null, [220], 'greeting');
+    await cmd('EHLO kwentako', [250]);
+    if (cfg.secure === 'starttls') {
+      await cmd('STARTTLS', [220]);
+      for (const ev of ['data', 'error', 'close', 'timeout']) sock.removeAllListeners(ev);
+      sock = await new Promise((ok, no) => { const t = tls.connect({ socket: sock, servername: cfg.host }, () => ok(t)); t.once('error', no); });
+      attach(sock);
+      await cmd('EHLO kwentako', [250]);
+    }
+    await cmd('AUTH PLAIN ' + Buffer.from(`\0${cfg.user}\0${cfg.pass}`).toString('base64'), [235], 'sign-in to the mail server');
+    await cmd(`MAIL FROM:<${cfg.from}>`, [250]);
+    await cmd(`RCPT TO:<${to}>`, [250, 251]);
+    await cmd('DATA', [354]);
+    await cmd(message.replace(/\r?\n/g, '\r\n').replace(/^\./gm, '..') + '\r\n.', [250], 'the message');
+    sock.write('QUIT\r\n');
+  } finally { sock.end(); }
+}
+const escHtml = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+async function sendMail(to, subject, text, html) {
+  const cfg = mailCfg();
+  if (!/^[^@\s<>]+@[^@\s<>]+$/.test(to)) throw new Error('invalid recipient');
+  const b64 = (s) => Buffer.from(s, 'utf8').toString('base64').replace(/.{76}/g, '$&\r\n');
+  const enc = (s) => (/^[\x20-\x7e]*$/.test(s) ? s : `=?UTF-8?B?${Buffer.from(s, 'utf8').toString('base64')}?=`);
+  const bnd = 'kk-' + crypto.randomBytes(12).toString('hex');
+  const msg = [`From: KwentaKo <${cfg.from}>`, `To: <${to}>`, `Subject: ${enc(subject)}`, `Date: ${new Date().toUTCString()}`,
+    `Message-ID: <${crypto.randomBytes(16).toString('hex')}@${cfg.from.split('@')[1]}>`, 'MIME-Version: 1.0', `Content-Type: multipart/alternative; boundary="${bnd}"`, '',
+    `--${bnd}`, 'Content-Type: text/plain; charset=utf-8', 'Content-Transfer-Encoding: base64', '', b64(text),
+    `--${bnd}`, 'Content-Type: text/html; charset=utf-8', 'Content-Transfer-Encoding: base64', '', b64(html), `--${bnd}--`, ''].join('\r\n');
+  await smtpSend(cfg, to, msg);
+}
+const mailHtml = (title, body) => `<div style="font-family:Arial,Helvetica,sans-serif;max-width:480px;margin:0 auto;padding:24px;color:#0d1a16">
+  <div style="font-size:20px;font-weight:800;margin-bottom:16px">Kwenta<span style="color:#0b8a62">Ko</span></div><h2 style="font-size:18px;margin:0 0 12px">${title}</h2>${body}
+  <p style="color:#5d6e67;font-size:12px;margin-top:28px;border-top:1px solid #e2e7e5;padding-top:12px">KwentaKo · Powered by MAGIA Philippines</p></div>`;
+function mailCode(u, code, reset) {
+  const what = reset ? 'reset your KwentaKo password' : 'change your KwentaKo password';
+  return sendMail(u.email, `${code} is your KwentaKo code`,
+    `Hi ${u.name},\n\nYour code to ${what} is:\n\n${code}\n\nIt expires in 10 minutes and works once. If you did not ask for it, ignore this email: your password stays the same.\n\nKwentaKo · Powered by MAGIA Philippines`,
+    mailHtml('Your one-time code', `<p>Hi ${escHtml(u.name)},</p><p>Your code to ${what} is:</p><p style="font-size:32px;font-weight:800;letter-spacing:8px;background:#e5f6ef;color:#075a40;border-radius:12px;padding:14px 18px;text-align:center">${code}</p><p>It expires in 10 minutes and works once. If you did not ask for it, ignore this email: your password stays the same.</p>`));
+}
+// after a change, a notice to the account's email, so a change the person did not make does not go unseen
+function mailPwNotice(u) {
+  if (!mailReady()) return;
+  sendMail(u.email, 'Your KwentaKo password was changed',
+    `Hi ${u.name},\n\nThe password of your KwentaKo account (${u.email}) was changed on ${new Date().toLocaleString('en-PH', { timeZone: 'Asia/Manila' })} (Philippine time).\n\nIf this was you, there is nothing to do. If it was not, reset your password right away with "Forgot password?" on the sign-in page and tell your firm admin.\n\nKwentaKo · Powered by MAGIA Philippines`,
+    mailHtml('Your password was changed', `<p>Hi ${escHtml(u.name)},</p><p>The password of your KwentaKo account (${escHtml(u.email)}) was changed on ${escHtml(new Date().toLocaleString('en-PH', { timeZone: 'Asia/Manila' }))} (Philippine time).</p><p>If this was you, there is nothing to do. If it was not, reset your password right away with <b>Forgot password?</b> on the sign-in page and tell your firm admin.</p>`))
+    .catch((e) => console.error('password notice email:', e.message));
+}
+const maskEmail = (e) => e.replace(/^(.)(.*)(@.*)$/, (_, a, b, c) => a + '*'.repeat(Math.min(6, Math.max(2, b.length))) + c);
+// one-time codes: 6 digits, 10 minutes, one use, 5 wrong tries; only a hash is kept
+db.exec('CREATE TABLE IF NOT EXISTS otps(key TEXT PRIMARY KEY, code TEXT NOT NULL, expires TEXT NOT NULL, tries INTEGER NOT NULL DEFAULT 0)');
+function newOtp(key) {
+  const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+  run('INSERT INTO otps(key,code,expires,tries) VALUES(?,?,?,0) ON CONFLICT(key) DO UPDATE SET code=excluded.code, expires=excluded.expires, tries=0', key, sha(key + ':' + code), new Date(Date.now() + 10 * 60000).toISOString());
+  return code;
+}
+function useOtp(key, code) {
+  const o = get('SELECT * FROM otps WHERE key=?', key), c = String(code ?? '').replace(/\s/g, '');
+  if (!o || o.expires < now()) bad('The code has expired or was not requested. Ask for a new code.');
+  if (o.tries >= 5) bad('Too many wrong codes. Ask for a new code.');
+  if (!/^\d{6}$/.test(c) || !crypto.timingSafeEqual(Buffer.from(sha(key + ':' + c)), Buffer.from(o.code))) {
+    run('UPDATE otps SET tries=tries+1 WHERE key=?', key);
+    bad('The code is wrong. Use the code in the latest email from KwentaKo.');
+  }
+  run('DELETE FROM otps WHERE key=?', key);
+}
+// signed in: email a code before the password can be changed
+route('POST', '/api/password/otp', async ({ user }) => {
+  if (!mailReady()) bad('Email is not set up on this server');
+  throttle('otp:' + user.id, 3);
+  const code = newOtp('pw:' + user.id);
+  try { await mailCode(user, code, false); } catch (e) { console.error('code email:', e.message); throw new HttpError(502, 'The email could not be sent. Try again in a few minutes.'); }
+  return { sent_to: maskEmail(user.email) };
+});
+// signed out: "Forgot password?". The answer is the same whether or not the email has an account, and the email
+// goes out after the answer, so neither the words nor the time it takes tell anyone which emails are registered.
+route('POST', '/api/password/forgot', async ({ body, req }) => {
+  if (!mailReady()) bad('Password reset by email is not available yet. Ask your firm admin to reset your password.');
+  const email = str(body.email, 120).toLowerCase();
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) bad('Enter a valid email address');
+  throttle('forgot-ip:' + ipKey(clientIp(req)), 10);
+  await humanCheck(req, body);
+  const u = get('SELECT * FROM users WHERE email=?', email);
+  if (u && recent('forgot:' + email).length < 3) {
+    hit('forgot:' + email);
+    const code = newOtp('reset:' + u.id);
+    audit(u, null, 'Asked for a password reset code by email');
+    setImmediate(() => mailCode(u, code, true).catch((e) => console.error('reset code email:', e.message)));
+  }
+  return { ok: true };
+}, { public: true });
+route('POST', '/api/password/reset', async ({ body, req, res }) => {
+  const email = str(body.email, 120).toLowerCase(), pw = pwOf(body.password);
+  throttle('reset-ip:' + ipKey(clientIp(req)), 20);
+  await humanCheck(req, body);
+  const u = get('SELECT * FROM users WHERE email=?', email);
+  if (!u) bad('The code has expired or was not requested. Ask for a new code.');
+  if (pw.length < (u.is_owner ? OWNER_PW : 8)) bad(u.is_owner ? `The platform owner's password must be at least ${OWNER_PW} characters` : 'Password must be at least 8 characters');
+  useOtp('reset:' + u.id, body.otp);
+  setPassword(u.id, pw); // ends every other sign-in of this account
+  startSession(req, res, u.id); rememberDevice(req, res, u.id);
+  knownIps.set(u.id, [clientIp(req)].concat((knownIps.get(u.id) || []).filter((x) => x !== clientIp(req))).slice(0, 5));
+  audit(u, null, 'Reset own password with an email code');
+  mailPwNotice(u);
+}, { public: true });
+// Owner Console: check the mailbox settings by sending a test email to the owner
+route('POST', '/api/owner/mail-test', async ({ user }) => {
+  if (!mailReady()) bad('Set KWENTAKO_SMTP_USER and KWENTAKO_SMTP_PASS on the host first');
+  throttle('mailtest:' + user.id, 5);
+  try { await sendMail(user.email, 'KwentaKo test email', `This is a test from KwentaKo. Email is working: password codes will be sent from ${mailCfg().from}.`, mailHtml('Email is working', `<p>Password codes will be sent from <b>${escHtml(mailCfg().from)}</b>.</p>`)); }
+  catch (e) { throw new HttpError(502, 'Sending failed: ' + e.message); }
+  return { sent_to: user.email, from: mailCfg().from };
+}, { owner: true });
+
 route('POST', '/api/users/:id/password', ({ firm, user, params, body }) => {
   const u = get('SELECT * FROM users WHERE id=? AND firm_id=?', Number(params.id), firm.id);
   if (!u || u.id === user.id || u.is_owner) bad('Choose another member of your team');
