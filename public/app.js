@@ -148,7 +148,7 @@ Q('#authForm').onsubmit = async (e) => {
   try {
     if (authMode === 'forgot') {
       await api('POST', '/api/password/forgot', { email: v.email, captcha: v.captcha }); again();
-      return setAuthMode('reset', `If ${v.email} has a KwentaKo account, a 6-digit code is on its way to it. It expires in 10 minutes. Check your spam folder too.`);
+      return setAuthMode('reset', `If ${v.email} has a KwentaKo account, a 6-digit code is on its way to it. It expires in 10 minutes. Check your spam folder too. No email after 2 minutes? Check that this is exactly the email you sign in with, then click Back to sign in and try again.`);
     }
     if (authMode === 'reset') { await api('POST', '/api/password/reset', v); location.hash = '#/dashboard'; await boot(); return toast('Password changed. You are signed in.'); }
     await api('POST', authMode === 'register' ? '/api/register' : '/api/login', v); location.hash = '#/dashboard'; await boot();
