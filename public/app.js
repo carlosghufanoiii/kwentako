@@ -191,18 +191,31 @@ function shell() {
   const nav = NAV.concat(S.me.user.is_owner ? [['Platform', [['owner', 'Owner Console']]]] : []);
   const p = S.me, lim = p.limits;
   const meter = (used, max) => (max ? `<div class="meter"><i style="width:${Math.min(100, (used / max) * 100)}%"></i></div>` : '');
-  Q('#side').innerHTML = `<div class="brand"><img src="/logo.svg" alt=""><span>Kwenta<b>Ko</b></span></div>` +
+  const dark = document.documentElement.dataset.theme === 'dark';
+  Q('#side').innerHTML = `<div class="brand"><img src="/logo.svg" alt=""><span>Kwenta<b>Ko</b></span><button class="side-x m-only" id="sideX" aria-label="Close menu">${svg('<path d="M6 6l12 12M18 6 6 18"/>')}</button></div>` +
     nav.map(([g, items]) => `<div class="grp">${g}</div>` + items.map(([h, l]) => `<a href="#/${h}"${h === curHash ? ' class="on"' : ''}>${icon(h)}<span class="nl">${h === 'c/tax' && isIntl() ? 'Tax' : l}</span>${PRO_PAGES.has(h) ? '<span class="pro-tag mini" title="Pro feature">PRO</span>' : ''}</a>`).join('')).join('') +
     `<div class="foot"><span class="planpill">${esc(p.firm.plan_name)} plan</span>
       <div style="margin-top:8px">${p.usage.clients}${lim.clients ? ' of ' + lim.clients : ''} clients</div>${meter(p.usage.clients, lim.clients)}
       ${lim.tx ? `<div style="margin-top:6px">${p.usage.tx} of ${lim.tx} transactions this month</div>${meter(p.usage.tx, lim.tx)}` : ''}
-      ${p.firm.plan === 'free' ? '<a class="up" href="#/billing">Upgrade</a>' : ''}</div>`;
-  Q('#top').innerHTML = `<span class="muted">Client</span><select id="clientSel">${S.clients.length ? '' : '<option>No clients yet</option>'}${S.clients.map((c) => `<option value="${c.id}"${c.id === S.cid ? ' selected' : ''}>${esc(c.name)}${c.region === 'intl' ? ' (' + esc(c.currency) + ')' : ''}</option>`).join('')}</select>
+      ${p.firm.plan === 'free' ? '<a class="up" href="#/billing">Upgrade</a>' : ''}</div>
+    <div class="side-acts m-only"><button id="mTheme">${svg(dark ? KI.sun : KI.moon)}${dark ? 'Light mode' : 'Dark mode'}</button><button id="mOut">${svg('<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l-5-5 5-5M5 12h11"/>')}Sign out</button></div>`;
+  Q('#top').innerHTML = `<button class="icon-btn m-only" id="navBtn" aria-label="Open menu">${svg('<path d="M4 7h16M4 12h16M4 17h16"/>')}</button><span class="muted">Client</span><select id="clientSel">${S.clients.length ? '' : '<option>No clients yet</option>'}${S.clients.map((c) => `<option value="${c.id}"${c.id === S.cid ? ' selected' : ''}>${esc(c.name)}${c.region === 'intl' ? ' (' + esc(c.currency) + ')' : ''}</option>`).join('')}</select>
     <span class="sp"></span>${p.firm.plan === 'free' ? `<a class="up-m" href="#/billing">${svg(KI.star)}Upgrade</a>` : ''}<div class="who"><span><b>${esc(p.user.name)}</b><small>${esc(p.firm.name)}</small></span><div class="avatar">${esc(initials(p.user.name))}</div></div><button class="icon-btn" id="theme" title="Switch between light and dark" aria-label="Switch between light and dark">${svg(document.documentElement.dataset.theme === 'dark' ? KI.sun : KI.moon)}</button><button class="btn ghost small" id="logout">Sign out</button>`;
   Q('#theme').onclick = () => { setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'); shell(); };
   Q('#clientSel').onchange = (e) => { S.cid = Number(e.target.value); localStorage.kk_cid = S.cid; if (!location.hash.startsWith('#/c/')) location.hash = '#/c/overview'; else render(); };
-  Q('#logout').onclick = async () => { await api('POST', '/api/logout'); location.hash = ''; location.reload(); };
+  const signOut = async () => { await api('POST', '/api/logout'); location.hash = ''; location.reload(); };
+  Q('#logout').onclick = signOut; Q('#mOut').onclick = signOut;
+  Q('#mTheme').onclick = () => { setTheme(dark ? 'light' : 'dark'); shell(); };
+  // phones: bottom bar with the most used pages; "Menu" opens the full grouped menu
+  const BN = [['dashboard', 'Home'], ['clients', 'Clients'], ['c/sales', 'Sales'], ['deadlines', 'Deadlines']];
+  Q('#bnav').innerHTML = BN.map(([h, l]) => `<a href="#/${h}"${h === curHash ? ' class="on"' : ''}>${icon(h)}<span>${l}</span></a>`).join('') +
+    `<button id="bnMenu"${BN.some(([h]) => h === curHash) ? '' : ' class="on"'}>${svg('<path d="M4 7h16M4 12h16M4 17h16"/>')}<span>Menu</span></button>`;
+  const openNav = () => { document.body.classList.add('nav-open'); const on = Q('#side a.on'); if (on) on.scrollIntoView({ block: 'center' }); };
+  Q('#navBtn').onclick = openNav; Q('#bnMenu').onclick = openNav; Q('#sideX').onclick = closeNav;
 }
+function closeNav() { document.body.classList.remove('nav-open'); }
+Q('#scrim').onclick = closeNav;
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeNav(); });
 async function refreshMe() { S.me = await api('GET', '/api/me'); S.ebir = await api('GET', '/api/ebir').catch(() => null); S.clients = await api('GET', '/api/clients'); if (!client()) { S.cid = S.clients[0] ? S.clients[0].id : null; if (S.cid) localStorage.kk_cid = S.cid; } }
 async function boot() {
   let expired = false; try { expired = sessionStorage.kk_expired === '1'; delete sessionStorage.kk_expired; } catch { /* private mode */ }
@@ -216,6 +229,7 @@ async function boot() {
 }
 const VIEWS = {};
 async function render() {
+  closeNav();
   if (!S.me) return;
   const key = location.hash.replace('#/', '') || 'dashboard';
   if (render.last !== key) { Q('#main').scrollTop = 0; render.last = key; }
