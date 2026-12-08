@@ -88,6 +88,10 @@ const DUMMY_PASS = hashPass(crypto.randomBytes(24).toString('hex')); // nobody's
 if (!all('PRAGMA table_info(sales)').some((c) => c.name === 'cwt_atc')) db.exec('ALTER TABLE sales ADD COLUMN cwt_atc TEXT');
 // profile details a member may add, so the firm's own team and KwentaKo support know who they are dealing with (all optional)
 for (const [t, c] of [['users', 'phone'], ['users', 'position'], ['firms', 'address']]) if (!all(`PRAGMA table_info(${t})`).some((x) => x.name === c)) db.exec(`ALTER TABLE ${t} ADD COLUMN ${c} TEXT`);
+// leads: optional answers at sign-up. "marketing" is the person's own, separate consent to receive offers (Data Privacy Act):
+// only those with marketing=1 may be sent promotions; everyone may get service notices about their account.
+if (!all('PRAGMA table_info(users)').some((x) => x.name === 'marketing')) db.exec('ALTER TABLE users ADD COLUMN marketing INTEGER NOT NULL DEFAULT 0; ALTER TABLE users ADD COLUMN marketing_at TEXT; ALTER TABLE users ADD COLUMN source TEXT');
+const LEAD_SOURCES = ['Facebook', 'Google search', 'TikTok', 'YouTube', 'Friend or colleague', 'Seminar or event', 'Other'];
 if (!all('PRAGMA table_info(journals)').some((c) => c.name === 'demo')) db.exec('ALTER TABLE journals ADD COLUMN demo INTEGER NOT NULL DEFAULT 0'); // 1 = posted by "Load sample client"
 // Ids of firms, users and clients are never handed out twice. SQLite alone gives the id of a deleted newest row to the
 // next row, and an old log line or payment reference would then point at a stranger's firm, user or client.
@@ -621,6 +625,7 @@ route('POST', '/api/register', async ({ body, res, req }) => {
   if (!name || !firmName) bad('Name and firm name are required');
   if (pw.length < 8) bad('Password must be at least 8 characters');
   if (!body.agree) bad('Please agree to the Terms of Service and the Privacy Policy');
+  const phone = phoneOf(body.phone), source = LEAD_SOURCES.includes(body.source) ? body.source : null, mkt = body.marketing ? 1 : 0;
   await humanCheck(req, body); // before the "already registered" answer, so programs cannot test lists of emails
   if (get('SELECT 1 FROM users WHERE email=?', email)) bad('That email is already registered');
   const first = OWNER_EMAIL ? email === OWNER_EMAIL && !get('SELECT 1 FROM users WHERE is_owner=1') : !get('SELECT 1 FROM users LIMIT 1'); // platform owner: the pinned email if one is set, else the first account ever
@@ -628,7 +633,7 @@ route('POST', '/api/register', async ({ body, res, req }) => {
   const uid = tx(() => {
     const fid = nextId('firms'), id = nextId('users');
     run('INSERT INTO firms(id,name,created_at) VALUES(?,?,?)', fid, firmName, now());
-    run('INSERT INTO users(id,firm_id,email,name,pass,role,is_owner,created_at,agreed_at) VALUES(?,?,?,?,?,?,?,?,?)', id, fid, email, name, hashPass(pw), 'admin', first ? 1 : 0, now(), now());
+    run('INSERT INTO users(id,firm_id,email,name,pass,role,is_owner,created_at,agreed_at,phone,source,marketing,marketing_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)', id, fid, email, name, hashPass(pw), 'admin', first ? 1 : 0, now(), now(), phone || null, source, mkt, mkt ? now() : null);
     return id;
   });
   hit('reg-all');
@@ -665,7 +670,7 @@ route('POST', '/api/logout', ({ req, res }) => {
 }, { public: true });
 route('GET', '/api/me', ({ user, firm, req }) => {
   const plan = planOf(firm);
-  return { user: { id: user.id, name: user.name, email: user.email, role: user.role, is_owner: !!user.is_owner, phone: user.phone || '', position: user.position || '' },
+  return { user: { id: user.id, name: user.name, email: user.email, role: user.role, is_owner: !!user.is_owner, phone: user.phone || '', position: user.position || '', marketing: !!user.marketing },
     firm: { id: firm.id, name: firm.name, address: firm.address || '', plan: plan.key, plan_name: plan.name, plan_expires: plan.key === 'free' ? null : firm.plan_expires, owner_firm: holdsOwner(firm.id) },
     limits: { clients: plan.clients, users: plan.users, tx: plan.tx }, features: plan.features, quota: plan.quota, usage: usage(firm.id), seen_from: clientIp(req) };
 });
@@ -693,6 +698,8 @@ route('PUT', '/api/profile', ({ user, body }) => {
   const name = str(body.name, 80);
   if (!name) bad('Your name is required');
   run('UPDATE users SET name=?, phone=?, position=? WHERE id=?', name, phoneOf(body.phone), str(body.position, 80), user.id);
+  // the profile form always sends marketing_set, so an unticked box (which a form leaves out) means "no"
+  if (body.marketing_set !== undefined) { const m = body.marketing ? 1 : 0; if (m !== user.marketing) run('UPDATE users SET marketing=?, marketing_at=? WHERE id=?', m, now(), user.id); }
 });
 route('PUT', '/api/firm', ({ firm, body }) => {
   const name = str(body.name, 120);
@@ -1209,6 +1216,15 @@ function activate(firmId, plan, months) {
   run('UPDATE firms SET plan=?, plan_expires=? WHERE id=?', plan, ymd(start), firmId);
   auditFirm(firmId, `Plan is now ${PLANS[plan].name}, active until ${ymd(start)} (payment confirmed for ${months} month${months === 1 ? '' : 's'})`);
 }
+// Leads: everyone who signed up, with what they told us and whether they agreed to receive offers. Owner only.
+route('GET', '/api/owner/leads', ({ user, query }) => {
+  const rows = all(`SELECT u.id, u.name, u.email, u.phone, u.position, u.role, u.created_at, u.marketing, u.marketing_at, u.source, f.id firm_id, f.name firm, f.address, f.plan, f.plan_expires,
+      (SELECT COUNT(*) FROM clients c WHERE c.firm_id=f.id) clients, COALESCE((SELECT MAX(a.at) FROM audit a WHERE a.user_id=u.id), u.created_at) last_seen
+    FROM users u JOIN firms f ON f.id=u.firm_id WHERE u.is_owner=0 ORDER BY u.id DESC`)
+    .map((r) => Object.assign(r, { plan: planOf(r).key, marketing: !!r.marketing, plan_expires: undefined }));
+  if (query.download === '1') audit(user, null, `Downloaded the leads list (${rows.length} people)`);
+  return { rows, sources: LEAD_SOURCES };
+}, { owner: true });
 route('GET', '/api/owner', () => {
   const seen = new Map(); // how many payments carry each reference, so a repeat stands out before it is approved
   for (const b of all('SELECT ref_no FROM billing').concat(all('SELECT ref_no FROM billing_archive'), all('SELECT ref ref_no FROM ganap_events'))) { const k = refKey(b.ref_no); seen.set(k, (seen.get(k) || 0) + 1); }
@@ -1992,7 +2008,7 @@ route('POST', '/api/owner/firms/:id/reset-password', ({ params }) => {
 function firmData(firm) {
   const rows = (sql, id) => all(sql, id);
   return { exported_at: now(), format: 'kwentako-export-1', firm: { id: firm.id, name: firm.name, address: firm.address, plan: firm.plan, plan_expires: firm.plan_expires, created_at: firm.created_at },
-    users: rows('SELECT id,name,email,phone,position,role,created_at,agreed_at FROM users WHERE firm_id=?', firm.id),
+    users: rows('SELECT id,name,email,phone,position,role,created_at,agreed_at,source,marketing,marketing_at FROM users WHERE firm_id=?', firm.id),
     billing: rows('SELECT plan,months,amount,ref_no,status,note,created_at,decided_at FROM billing WHERE firm_id=?', firm.id),
     clients: rows('SELECT * FROM clients WHERE firm_id=?', firm.id).map((c) => Object.assign(c, {
       accounts: rows('SELECT * FROM accounts WHERE client_id=?', c.id), contacts: rows('SELECT * FROM contacts WHERE client_id=?', c.id),

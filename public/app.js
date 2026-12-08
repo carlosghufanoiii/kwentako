@@ -144,6 +144,7 @@ const NAV = [
 ];
 const ICONS = {
   profile: '<circle cx="12" cy="8" r="4"/><path d="M4 20.5a8 8 0 0 1 16 0"/>',
+  leads: '<path d="M3 5h18l-7 8.5V20l-4-2v-4.5z"/>',
   dashboard: '<rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/>',
   clients: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.5a6.5 6.5 0 0 1 3.5 5.5"/>',
   calc: '<rect x="5" y="3" width="14" height="18" rx="2.5"/><path d="M8.5 7.5h7M8.5 12h.01M12 12h.01M15.5 12h.01M8.5 16h.01M12 16h.01M15.5 16h.01"/>',
@@ -189,7 +190,7 @@ function setTheme(t) { document.documentElement.dataset.theme = t; try { localSt
 const icon = (k) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${ICONS[k] || ''}</svg>`;
 function shell() {
   const curHash = location.hash.replace('#/', '') || 'dashboard';
-  const nav = NAV.concat(S.me.user.is_owner ? [['Platform', [['owner', 'Owner Console']]]] : []);
+  const nav = NAV.concat(S.me.user.is_owner ? [['Platform', [['owner', 'Owner Console'], ['leads', 'Leads']]]] : []);
   const p = S.me, lim = p.limits;
   const meter = (used, max) => (max ? `<div class="meter"><i style="width:${Math.min(100, (used / max) * 100)}%"></i></div>` : '');
   const dark = document.documentElement.dataset.theme === 'dark';
@@ -1319,6 +1320,7 @@ VIEWS.profile = async () => {
       <label>Email (used to sign in)<input value="${esc(u.email)}" disabled></label>
       <label>Mobile number<input name="phone" type="tel" value="${esc(u.phone)}" maxlength="30" placeholder="0917 123 4567" autocomplete="tel"></label>
       <label>Position or profession<input name="position" value="${esc(u.position)}" maxlength="80" placeholder="CPA, bookkeeper, business owner"></label>
+      <label class="check full"><input type="checkbox" name="marketing" value="1"${u.marketing ? ' checked' : ''}> Send me tips, updates and offers about KwentaKo by email or SMS</label><input type="hidden" name="marketing_set" value="1">
       <div class="err full"></div><div><button class="btn">Save my profile</button></div></form></div>
     <div class="card" style="margin-top:16px"><h3>Your firm</h3>` + (admin ? `<form id="pfFirm" class="grid" style="margin-top:10px">
       <label>Firm or business name<input name="name" value="${esc(f.name)}" maxlength="120" required></label>
@@ -1329,6 +1331,44 @@ VIEWS.profile = async () => {
     try { await api('PUT', url, Object.fromEntries(new FormData(form))); await refreshMe(); shell(); render(); toast(msg); } catch (err) { Q('.err', form).textContent = err.message; btn.disabled = false; } }; };
   bind('#pfMe', '/api/profile', 'Profile saved'); bind('#pfFirm', '/api/firm', 'Firm details saved');
 };
+/* ---------- owner: leads ---------- */
+// Everyone who signed up. Promotions go only to those who ticked "Send me tips, updates and offers" (Offers = Yes).
+const leadSel = { show: 'all', q: '' };
+VIEWS.leads = async () => {
+  if (!S.me.user.is_owner) return VIEWS.dashboard();
+  const d = await api('GET', '/api/owner/leads'), month = today().slice(0, 7), q = leadSel.q.toLowerCase();
+  const SHOW = { all: 'Everyone', marketing: 'Agreed to offers', phone: 'Has a mobile number', new: 'Signed up this month', free: 'On the Free plan', paid: 'On a paid plan', idle: 'No client yet' };
+  const keep = { all: () => true, marketing: (r) => r.marketing, phone: (r) => !!r.phone, new: (r) => r.created_at.slice(0, 7) === month, free: (r) => r.plan === 'free', paid: (r) => r.plan !== 'free', idle: (r) => !r.clients };
+  const rows = d.rows.filter(keep[leadSel.show] || keep.all).filter((r) => !q || [r.name, r.email, r.firm, r.phone, r.position, r.address].some((x) => String(x || '').toLowerCase().includes(q)));
+  const day = (t) => (t ? new Date(t).toLocaleDateString('en-CA') : '');
+  page('Leads', `<input id="ldQ" type="search" placeholder="Search name, email, firm, mobile" value="${esc(leadSel.q)}">
+    <select id="ldS">${Object.entries(SHOW).map(([k, l]) => `<option value="${k}"${k === leadSel.show ? ' selected' : ''}>${l}</option>`).join('')}</select>
+    <button class="btn small" id="ldCsv">Download CSV (${rows.length})</button>`,
+    `<div class="kpis">${kpi('People signed up', d.rows.length, ICONS.clients)}${kpi('Agreed to offers', d.rows.filter((r) => r.marketing).length, 'star', 'v')}${kpi('With mobile number', d.rows.filter((r) => r.phone).length, 'in', 'b')}${kpi('New this month', d.rows.filter((r) => r.created_at.slice(0, 7) === month).length, 'profit', 'a')}</div>
+    <div class="info">Send promotions and offers only to people with <b>Offers: Yes</b>. They ticked "Send me tips, updates and offers" and can untick it any time in My Profile. Everyone else may receive service notices about their own account only (Data Privacy Act).</div>` +
+    table([{ t: 'Name', f: (r) => `<b>${esc(r.name)}</b>${r.position ? `<div class="muted small">${esc(r.position)}</div>` : ''}${r.role === 'staff' ? '<div class="muted small">staff</div>' : ''}` },
+      { t: 'Email', f: (r) => `<a href="mailto:${esc(r.email)}">${esc(r.email)}</a>` }, { t: 'Mobile', f: (r) => (r.phone ? `<a href="tel:${esc(r.phone.replace(/[^0-9+]/g, ''))}">${esc(r.phone)}</a>` : '') },
+      { t: 'Firm', f: (r) => `${esc(r.firm)}${r.address ? `<div class="muted small">${esc(r.address)}</div>` : ''}` },
+      { t: 'Plan', f: (r) => `<span class="pill${r.plan === 'free' ? ' gray' : ''}">${esc(r.plan === 'free' ? 'Free' : r.plan === 'pro' ? 'Pro' : 'Firm')}</span>` }, { t: 'Clients', n: 1, f: (r) => r.clients },
+      { t: 'Heard from', f: (r) => esc(r.source || '') }, { t: 'Offers', f: (r) => (r.marketing ? '<span class="pill">Yes</span>' : '<span class="muted">No</span>') },
+      { t: 'Signed up', f: (r) => esc(day(r.created_at)) }, { t: 'Last active', f: (r) => esc(day(r.last_seen)) }],
+    rows, { empty: d.rows.length ? 'No one matches this filter.' : 'No sign-ups yet.' }));
+  const go = () => { leadSel.q = Q('#ldQ').value.trim(); render(); };
+  Q('#ldQ').onchange = go; Q('#ldQ').onsearch = go;
+  Q('#ldS').onchange = (e) => { leadSel.show = e.target.value; render(); };
+  Q('#ldCsv').onclick = async () => {
+    if (!rows.length) return toast('Nothing to download');
+    await api('GET', '/api/owner/leads?download=1'); // logged in the Activity Log
+    const head = ['Name', 'Email', 'Mobile', 'Position', 'Role', 'Firm', 'Address', 'Plan', 'Clients', 'Heard from', 'Agreed to offers', 'Offers consent date', 'Signed up', 'Last active'];
+    const cell = (x) => { x = String(x ?? ''); if (/^[=+\-@\t\r]/.test(x) && !/^[-+]?\d+(\.\d+)?$/.test(x)) x = "'" + x; return '"' + x.replace(/"/g, '""') + '"'; }; // Excel must not run a cell as a formula
+    const csv = [head].concat(rows.map((r) => [r.name, r.email, r.phone, r.position, r.role, r.firm, r.address, r.plan, r.clients, r.source, r.marketing ? 'Yes' : 'No', day(r.marketing && r.marketing_at), day(r.created_at), day(r.last_seen)]))
+      .map((line) => line.map(cell).join(',')).join('\r\n');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv' })); a.download = `kwentako-leads-${leadSel.show}-${today()}.csv`; a.click(); URL.revokeObjectURL(a.href);
+    toast(`Downloaded ${rows.length} lead(s)`);
+  };
+};
+
 VIEWS.owner = async () => {
   const o = await api('GET', '/api/owner');
   const paying = o.firms.filter((f) => f.active_plan !== 'free').length;

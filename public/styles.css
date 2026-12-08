@@ -348,3 +348,4 @@ tr.tot td{background:var(--surface-3)}
   #main{padding-bottom:92px}
   #toast{bottom:86px}
 }
+.auth .opt{font-weight:500;color:var(--muted);font-size:11.5px;margin-left:4px}

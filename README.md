@@ -178,6 +178,13 @@ May maliit na gold na **PRO** tag ang mga ito sa menu at sa pamagat ng page. Sa 
 - Statement of account ng firm sa sariling professional fees: mga linya, 12% VAT kung VAT-registered, at withholding (1, 2, 5, 10 o 15%). Numero: `SOA-taon-0001`.
 - Mark paid / unpaid at buod ng unpaid, billed at collected ngayong buwan. Hindi ito ipinapasok sa books ng client.
 
+## Leads (Owner Console)
+
+Sa menu ng owner, **Platform → Leads**: lahat ng nag-sign up (maliban sa owner) kasama ang pangalan, email, mobile, position, firm, plan, ilang client, saan nila nalaman ang KwentaKo, kung pumayag sila sa offers, kailan nag-sign up at huling aktibo. May search, filter (hal. "Agreed to offers", "No client yet") at **Download CSV**; nakatala sa Activity Log ng owner ang bawat download.
+
+- Sa sign-up, optional ang mobile number at ang "How did you hear about KwentaKo?". Hiwalay at hindi naka-tick ang "Send me tips, updates and offers" (pahintulot sa marketing, Data Privacy Act). Mababago ito ng user sa My Profile.
+- Promotions at offers ay para lang sa may **Offers: Yes**. Ang iba ay puwedeng padalhan ng service notice tungkol sa sarili nilang account.
+
 ## Compliance (Pilipinas)
 
 Mga naka-built in para sa Data Privacy Act (RA 10173) at maayos na bookkeeping:

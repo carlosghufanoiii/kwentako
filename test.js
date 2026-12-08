@@ -948,6 +948,39 @@ async function envCheck() {
   for (const a of ['Updated own profile|', 'Updated the firm details|']) assert.ok(lg.includes(a), a);
   }
   t('profiles: members edit their own details, the admin the firm, the owner sees who is behind each firm');
+
+  // leads: optional answers at sign-up, a separate consent to receive offers, and an owner-only list
+  {
+  const reg = (body, ip) => H('POST', '/api/register', Object.assign({ firm: 'Lead Firm', name: 'Lea Lim', password: 'password-123', agree: true }, body), null, { 'X-Forwarded-For': ip }, pub2);
+  assert.match((await reg({ email: 'badphone@lead.ph', phone: 'call me' }, '10.88.0.1')).data.error, /valid mobile number/);
+  const l1 = await reg({ email: 'lea@lead.ph', phone: '0918 555 0101', source: 'Facebook', marketing: true }, '10.88.0.2');
+  assert.equal(l1.status, 200);
+  const l2 = await reg({ email: 'noad@lead.ph', firm: 'Quiet Books', name: 'Noel Ang', source: 'Billboard on EDSA' }, '10.88.0.3');  // not on the list of sources
+  assert.equal(l2.status, 200);
+  assert.equal((await OK('GET', '/api/me', null, l1.cookie)).user.marketing, true);
+  assert.equal((await OK('GET', '/api/me', null, l2.cookie)).user.marketing, false);                                   // never ticked for anyone
+  assert.equal((await H('GET', '/api/owner/leads', null, l1.cookie)).status, 403);                                     // owner only
+  let leads = (await OK('GET', '/api/owner/leads', null, own)).rows;
+  const lea = leads.find((r) => r.email === 'lea@lead.ph'), noel = leads.find((r) => r.email === 'noad@lead.ph');
+  assert.deepEqual([lea.name, lea.phone, lea.source, lea.marketing, lea.firm, lea.plan, lea.clients], ['Lea Lim', '0918 555 0101', 'Facebook', true, 'Lead Firm', 'free', 0]);
+  assert.ok(lea.marketing_at);                                                                                        // when they agreed
+  assert.deepEqual([noel.source, noel.marketing, noel.phone], [null, false, null]);
+  assert.ok(leads.every((r) => !('pass' in r)));                                                                         // never the password hash
+  const ownEmail = (await OK('GET', '/api/me', null, own)).user.email;
+  assert.ok(!leads.some((r) => r.email === ownEmail));                                                                   // the owner is not a lead
+  // the person changes their mind in My Profile; a form without the box leaves it alone
+  await OK('PUT', '/api/profile', { name: 'Lea Lim', marketing_set: '1' }, l1.cookie);
+  assert.equal((await OK('GET', '/api/me', null, l1.cookie)).user.marketing, false);
+  await OK('PUT', '/api/profile', { name: 'Noel Ang', marketing_set: '1', marketing: '1' }, l2.cookie);
+  await OK('PUT', '/api/profile', { name: 'Noel Ang' }, l2.cookie);
+  leads = (await OK('GET', '/api/owner/leads', null, own)).rows;
+  assert.deepEqual([leads.find((r) => r.email === 'lea@lead.ph').marketing, leads.find((r) => r.email === 'noad@lead.ph').marketing], [false, true]);
+  // downloading the list is written in the owner's Activity Log
+  await OK('GET', '/api/owner/leads?download=1', null, own);
+  assert.ok((await logOf(own)).some((a) => a.startsWith('Downloaded the leads list')));
+  assert.equal((await OK('GET', '/api/export', null, l2.cookie)).users[0].marketing, 1);                               // in the firm's own data copy too
+  }
+  t('leads: optional mobile and source at sign-up, separate consent to offers that the person can change, owner-only list');
   publicServer.close();
 
   console.log(`\nAll ${n} test groups passed.`);
