@@ -39,6 +39,15 @@ jobs:
           elif ! printf '%s' "$ASC_KEY_P8" | grep -q "BEGIN PRIVATE KEY"; then
             echo "::error::ASC_KEY_P8 is set but is not the contents of the .p8 file (it must start with -----BEGIN PRIVATE KEY-----)."
             exit 1
+          else
+            kid=$(printf '%s' "$ASC_KEY_ID" | tr -d '[:space:]'); iss=$(printf '%s' "$ASC_ISSUER_ID" | tr -d '[:space:]')
+            [ "$kid" = "$ASC_KEY_ID" ] || echo "::warning::ASC_KEY_ID had spaces or line breaks around it; they were removed."
+            [ "$iss" = "$ASC_ISSUER_ID" ] || echo "::warning::ASC_ISSUER_ID had spaces or line breaks around it; they were removed."
+            bad=0
+            printf '%s' "$kid" | grep -qE '^[A-Z0-9]{10}$' || { echo "::error::ASC_KEY_ID does not look like a Key ID: it has ${#kid} characters; a Key ID is 10 capital letters and digits. Was the Issuer ID or the key pasted here?"; bad=1; }
+            printf '%s' "$iss" | grep -qiE '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' || { echo "::error::ASC_ISSUER_ID does not look like an Issuer ID: it has ${#iss} characters; an Issuer ID is 36 characters with four dashes. Was the Key ID pasted here?"; bad=1; }
+            [ "$bad" = 0 ] || exit 1
+            echo "ASC_KEY_ID=$kid" >> "$GITHUB_ENV"; echo "ASC_ISSUER_ID=$iss" >> "$GITHUB_ENV"
           fi
 
       - uses: actions/checkout@v4
@@ -70,7 +79,7 @@ jobs:
           mkdir -p "$HOME/private_keys"
           printf '%s\n' "$ASC_KEY_P8" | tr -d '\r' > "$HOME/private_keys/AuthKey_$ASC_KEY_ID.p8"
           if ! ASC_KEY_PATH="$HOME/private_keys/AuthKey_$ASC_KEY_ID.p8" node mobile/asc.mjs check > "$RUNNER_TEMP/0-key.log" 2>&1; then
-            echo "::error::Apple did not accept the API key: $(grep -m1 -E 'Error|->' "$RUNNER_TEMP/0-key.log" | cut -c1-300)"
+            echo "::error::Apple did not accept the API key (the three secrets do not belong together, or the .p8 is another key): $(grep -m1 -E '^Error' "$RUNNER_TEMP/0-key.log" | cut -c1-300)"
             exit 1
           fi
           grep -m1 "Bundle ID" "$RUNNER_TEMP/0-key.log"

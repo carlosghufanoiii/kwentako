@@ -1,2 +1,2 @@
 Change this file and push to main to start an iOS build and upload (see .github/workflows/ios.yml).
-Last request: 2026-12-08, build 5 (export, then upload with altool)
+Last request: 2026-12-08, build 6 (checks the shape of the IDs)
