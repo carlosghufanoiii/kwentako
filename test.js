@@ -336,6 +336,7 @@ async function envCheck() {
   assert.equal(exp.format, 'kwentako-export-1'); assert.ok(exp.clients.length >= 1 && exp.clients[0].journals.length > 0 && exp.clients[0].journals[0].lines.length >= 2);
   assert.equal(JSON.stringify(exp).includes('"pass"'), false);                                           // no password hashes in the export
   assert.equal((await ok('GET', '/api/legal')).name, 'MAGIA Philippines');
+  assert.deepEqual([(await ok('GET', '/api/legal')).email, (await ok('GET', '/api/legal')).dpo], ['kwentako@magia.ph', 'dpo@magia.ph']); // nothing saved yet: the built-in contact and DPO
   const anaJar = jar; jar = '';
   await ok('POST', '/api/login', { email: 'ben@test.ph', password: reset.temp });                        // temp password from the owner works
   assert.equal((await call('GET', '/api/audit')).status, 200);

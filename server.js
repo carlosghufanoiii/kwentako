@@ -105,6 +105,9 @@ function nextId(table) {
 const intl = (c) => c.region === 'intl';
 const rateOf = (c) => (intl(c) ? c.tax_rate : 12);
 const setting = (k, d = '') => (get('SELECT value FROM settings WHERE key=?', k) || {}).value ?? d;
+// Operator details on the Terms and Privacy pages: what the owner saved in Owner Console, or these when a field was left blank.
+const LEGAL_DEFAULTS = { legal_name: 'MAGIA Philippines', legal_email: 'kwentako@magia.ph', legal_dpo: 'dpo@magia.ph' };
+const legal = (k) => setting(k) || LEGAL_DEFAULTS[k] || '';
 
 /* ---------- plans ---------- */
 function planOf(firm) {
@@ -1253,7 +1256,7 @@ route('GET', '/api/owner', () => {
   for (const b of all('SELECT ref_no FROM billing').concat(all('SELECT ref_no FROM billing_archive'), all('SELECT ref ref_no FROM ganap_events'))) { const k = refKey(b.ref_no); seen.set(k, (seen.get(k) || 0) + 1); }
   const pay = (b) => Object.assign(b, { amount: P(b.amount), repeat: b.note && b.note.startsWith('Ganap') ? false : seen.get(refKey(b.ref_no)) > 1 });
   return {
-    settings: { gcash_number: setting('gcash_number'), gcash_name: setting('gcash_name'), pay_note: setting('pay_note'), ganap_project: ganapProject(), legal_name: setting('legal_name', 'MAGIA Philippines'), legal_address: setting('legal_address'), legal_email: setting('legal_email'), legal_dpo: setting('legal_dpo') },
+    settings: { gcash_number: setting('gcash_number'), gcash_name: setting('gcash_name'), pay_note: setting('pay_note'), ganap_project: ganapProject(), legal_name: legal('legal_name'), legal_address: legal('legal_address'), legal_email: legal('legal_email'), legal_dpo: legal('legal_dpo') },
     ganap: { secret_set: !!ganapSecret(), events: all("SELECT * FROM ganap_events WHERE status IN ('unmatched','ignored') ORDER BY created_at DESC LIMIT 50").map((e) => Object.assign(e, { amount: P(e.amount) })) },
     firms: all(`SELECT f.*, (SELECT COUNT(*) FROM users u WHERE u.firm_id=f.id) users, (SELECT COUNT(*) FROM clients c WHERE c.firm_id=f.id) clients,
       u.email, u.name contact, u.phone, u.position FROM firms f LEFT JOIN users u ON u.id=(SELECT MIN(id) FROM users WHERE firm_id=f.id) ORDER BY f.id DESC`).map((f) => Object.assign(f, { active_plan: planOf(f).key })),
@@ -2226,7 +2229,7 @@ route('POST', '/api/firm/delete', ({ firm, user, body, res, flags }) => {
 
 // who operates the service, shown on the Terms and Privacy pages (set in the Owner Console)
 const LEGAL = ['legal_name', 'legal_address', 'legal_email', 'legal_dpo'];
-route('GET', '/api/legal', () => Object.fromEntries(LEGAL.map((k) => [k.slice(6), setting(k, k === 'legal_name' ? 'MAGIA Philippines' : '')])), { public: true });
+route('GET', '/api/legal', () => Object.fromEntries(LEGAL.map((k) => [k.slice(6), legal(k)])), { public: true });
 
 // daily backup of the whole database into data/backups (keeps the newest 14)
 function backup() {
