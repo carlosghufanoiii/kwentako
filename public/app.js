@@ -38,10 +38,16 @@ const C = (p) => `/api/c/${S.cid}${p}`;
    An iOS web view also cannot print or download files, so those go through native code. */
 const STORE = /KwentaKoApp\//.test(navigator.userAgent);
 const storeMsg = (m) => String(m || '').replace('This feature is available on the Pro and Firm plans.', "This feature is not included in your firm's current plan.").replace(/\s*(Delete a client or upgrade|Upgrade)[^.]*\./g, '');
+let paintBar = () => {}; // phone app: colours the bar behind the clock and battery (set just below)
 if (STORE && window.Capacitor && typeof window.Capacitor.nativePromise === 'function') {
   const nat = (plugin, method, opts) => window.Capacitor.nativePromise(plugin, method, opts || {});
-  // the strip behind the clock and battery is dark in both themes (styles.css), so their text is always light
-  Promise.resolve().then(() => nat('StatusBar', 'setStyle', { style: 'DARK' })).catch(() => {});
+  // the bar behind the clock and battery takes the menu's dark colour in both themes, so its text is always light
+  paintBar = () => {
+    const c = getComputedStyle(document.documentElement).getPropertyValue('--side-1').trim();
+    Promise.resolve().then(() => nat('StatusBar', 'setStyle', { style: 'DARK' })).catch(() => {});
+    if (/^#[0-9a-f]{6}$/i.test(c)) Promise.resolve().then(() => nat('StatusBar', 'setBackgroundColor', { color: c })).catch(() => {});
+  };
+  paintBar();
   // after the keyboard closes iOS can leave the whole page pushed up; put it back
   document.addEventListener('focusout', () => setTimeout(() => { if (!/^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || document.body).tagName)) window.scrollTo(0, 0); }, 80));
   // Print buttons open the iOS print sheet (AirPrint, or save / share as PDF); the page's print styles apply
@@ -234,7 +240,7 @@ const initials = (name) => String(name || '?').split(/\s+/).filter((w) => /[a-z0
 const short = (n) => { const a = Math.abs(n); return a >= 1e9 ? (n / 1e9).toFixed(1) + 'B' : a >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : a >= 1e3 ? Math.round(n / 1e3) + 'K' : String(Math.round(n)); };
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const datebox = (d, plain) => `<div class="datebox${!plain && d < today() ? ' late' : ''}"><b>${Number(d.slice(8))}</b><small>${MON[Number(d.slice(5, 7)) - 1]}</small></div>`;
-function setTheme(t) { document.documentElement.dataset.theme = t; try { localStorage.kk_theme = t; } catch { /* private mode */ } }
+function setTheme(t) { document.documentElement.dataset.theme = t; try { localStorage.kk_theme = t; } catch { /* private mode */ } paintBar(); }
 const icon = (k) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${ICONS[k] || ''}</svg>`;
 function shell() {
   const curHash = location.hash.replace('#/', '') || 'dashboard';
