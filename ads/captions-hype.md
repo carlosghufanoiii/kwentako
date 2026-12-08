@@ -6,11 +6,68 @@ Paalala sa mga claim: libre ang 3 client. Ang Pro ay ₱499 bawat buwan (10 clie
 
 ---
 
-## 0. kwentako-full-silent.mp4 (64 segundo, lahat sa iisang video)
+## 0. kwentako-full.mp4 / kwentako-full-silent.mp4 (lahat sa iisang video)
 
-Gamitin ang caption ng #1 sa ibaba, at idagdag ang linyang ito bago ang presyo:
+**Pangunahing caption (Facebook / Instagram)**
 
-> 🔐 May Forgot password at email code bago mapalitan ang password, kaya ligtas ang account mo at ng mga client mo.
+> 🚨 PARA SA MGA ACCOUNTANT AT BOOKKEEPER 🚨
+>
+> Ilang Excel file pa ang bubuksan mo ngayong deadline? 😮‍💨 "Client A FINAL.xlsx", "VAT Q3 final-FINAL2.xlsx", "Payroll new new.xlsx"…
+>
+> TAMA NA. 🙅 Kilalanin ang **KwentaKo**, ang accounting at BIR tax app na ginawa para sa Filipino accountants. Isang app para sa BUONG practice mo. 💚
+>
+> 📒 **BOOKS NA KUSANG NABUBUO**
+> ✅ Isang login, lahat ng client, sa isang dashboard
+> ✅ I-record lang ang sales at gastos. Kusa na ang journal, VAT at withholding tax
+> ✅ 5 books of accounts, handa na
+> ✅ Income statement, balance sheet, trial balance, GL, AR at AP aging: laging updated
+>
+> 🧾 **BIR, HANDA NA**
+> ✅ Worksheet ng bawat BIR form: 2550Q, 2551Q, 1601-EQ, 1701Q, 1702Q at iba pa
+> ✅ DAT files: SLSP, QAP at SAWT, plus 2307 certificates
+> ✅ Konektado sa eBIRForms: kopyahin na lang ang mga numero
+> ✅ Deadline tracker ng lahat ng client, iwas penalty
+>
+> 🧮 **BIR CALCULATORS (LIBRE!)**
+> ✅ 8% o graduated? Kita agad kung alin ang mas mababa
+> ✅ VAT, percentage tax, expanded withholding, payroll, 13th month, corporate income tax, CGT, DST at penalties
+>
+> ⭐ **PRO TOOLS**
+> 💼 Payroll: SSS, PhilHealth, Pag-IBIG at withholding tax, payslips, 1601-C at 2316 summary
+> 🏗️ Fixed Assets: buwanang depreciation, kusang naka-post
+> 📋 Work Tracker: month-end checklist, alam ng buong team kung sino ang gagawa ng ano
+> 🧾 Client Billing: SOA para sa professional fees mo, may VAT at EWT
+> 🏦 Bank reconciliation at CSV import
+>
+> 🌏 **MAY CLIENT ABROAD?** International tools para sa VAT o GST ng 23 bansa, sariling currency at FX
+>
+> 🔐 **LIGTAS ANG DATA**
+> ✅ Forgot password na may 6-digit code sa email, at code din bago mapalitan ang password
+> ✅ Team access, activity log at books lock
+> ✅ I-download ang lahat ng data mo anumang oras
+>
+> 📱 Kahit sa phone, dala mo ang buong opisina.
+>
+> 💸 **PRESYO**
+> 🆓 LIBRE para sa 3 client, walang card na kailangan
+> ⭐ Pro: ₱499/buwan (10 clients, 3 users)
+> 🏢 Firm: ₱1,299/buwan (walang limit sa client, 15 users)
+> 🎁 Bayaran ang buong taon, may 2 buwang libre
+>
+> 👉 Subukan nang LIBRE ngayon: **kwentako.magia.ph**
+>
+> Mas kaunting kalat, mas maraming oras. 💚
+> *Powered by MAGIA Philippines*
+>
+> #KwentaKo #AccountantPH #BookkeeperPH #CPAPhilippines #BIR #TaxSeason #Bookkeeping #PayrollPH #AccountingSoftware #SmallBusinessPH
+
+**Maikli (TikTok / Reels, hanggang ~300 characters)**
+
+> POV: hindi ka na nagbubukas ng 12 Excel file para sa isang client 😮‍💨 Books, BIR forms at DAT files, deadlines, payroll, depreciation at billing, NASA ISANG APP NA. 🔥 Libre para sa 3 client 👉 kwentako.magia.ph #AccountantPH #BIR #KwentaKo #BookkeeperPH
+
+**Unang comment (i-pin)**
+
+> 💬 Tanong? I-comment lang! Kasama na sa Free plan ang lahat ng BIR calculators, para sa 3 client, walang card na kailangan 👉 kwentako.magia.ph
 
 ## 1. hype-lahat.mp4 (53 segundo, lahat ng feature)
 
