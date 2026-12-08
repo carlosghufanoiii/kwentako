@@ -101,6 +101,7 @@ if (cmd === 'check') {
   const info = infos.find((i) => !['READY_FOR_DISTRIBUTION', 'REPLACED_WITH_NEW_INFO'].includes(i.attributes.appStoreState || i.attributes.state)) || infos[0];
   await step('category: Finance, then Business', () => asc('PATCH', `/v1/appInfos/${info.id}`, { data: { type: 'appInfos', id: info.id, relationships: {
     primaryCategory: { data: { type: 'appCategories', id: 'FINANCE' } }, secondaryCategory: { data: { type: 'appCategories', id: 'BUSINESS' } } } } }));
+  await step('content rights: no third-party content', () => asc('PATCH', `/v1/apps/${appId}`, { data: { type: 'apps', id: appId, attributes: { contentRightsDeclaration: 'DOES_NOT_USE_THIRD_PARTY_CONTENT' } } }));
   await step('subtitle and privacy policy URL', async () => {
     const loc = (await asc('GET', `/v1/appInfos/${info.id}/appInfoLocalizations`)).data.find((l) => l.attributes.locale.startsWith('en')) ;
     if (!loc) throw new Error('no English app info');
