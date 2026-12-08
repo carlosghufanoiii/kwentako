@@ -354,3 +354,9 @@ tr.tot td{background:var(--surface-3)}
 .auth .note{background:var(--soft,#e5f6ef);border-radius:10px;padding:10px 12px;font-size:13px;margin:0 0 10px}
 .auth input[name=otp],.otp-in{letter-spacing:6px;font-size:18px;font-weight:700}
 .auth input[name=otp]::placeholder{letter-spacing:normal;font-size:14px;font-weight:400}
+/* printing: no navigation of any kind (paper is narrower than 900px, so the phone bottom bar and menu would otherwise print) */
+@media print{
+  #bnav,#scrim,#side,#top,.up-m,.m-only,.side-acts,.l-top{display:none!important}
+  body.nav-open{overflow:visible}
+  #main{padding-bottom:0!important}
+}
