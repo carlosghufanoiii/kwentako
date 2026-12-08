@@ -903,6 +903,51 @@ async function envCheck() {
   assert.equal((await OK('GET', CC('/journals') + `?from=${Y}-01-01&to=${Y}-01-31`, null, pc)).entries.filter((j) => j.ref === `PR-${Y}-01`).length, 0);
   }
   t('Pro tools: payroll with 1601-C, fixed assets with depreciation, work tracker, client billing, each capped by plan');
+
+  // profiles: each member edits their own details, the admin the firm's, and the platform owner sees who is behind each firm
+  {
+  const Y = new Date().getFullYear(), pf = await firmOf('Profile Firm'), pc = pf.c;
+  const me0 = await OK('GET', '/api/me', null, pc);
+  assert.deepEqual([me0.user.phone, me0.user.position, me0.firm.address], ['', '', '']);                               // nothing is asked for at sign-up
+  await OK('PUT', '/api/profile', { name: '  Maria Santos ', phone: '0917 123 4567', position: 'CPA' }, pc);
+  await OK('PUT', '/api/firm', { name: 'Santos Accounting', address: 'Quezon City, Metro Manila' }, pc);
+  const me1 = await OK('GET', '/api/me', null, pc);
+  assert.deepEqual([me1.user.name, me1.user.phone, me1.user.position, me1.user.email], ['Maria Santos', '0917 123 4567', 'CPA', pf.email]);
+  assert.deepEqual([me1.firm.name, me1.firm.address], ['Santos Accounting', 'Quezon City, Metro Manila']);
+  // refused: no name, a phone that is not a phone. Role, owner flag and sign-in email cannot be set through the profile.
+  assert.match((await H('PUT', '/api/profile', { name: ' ', phone: '' }, pc)).data.error, /name is required/);
+  assert.match((await H('PUT', '/api/profile', { name: 'Maria', phone: 'call me maybe' }, pc)).data.error, /valid mobile number/);
+  assert.match((await H('PUT', '/api/firm', { name: '' }, pc)).data.error, /firm name is required/);
+  await OK('PUT', '/api/profile', { name: 'Maria Santos', phone: '+63 917 123 4567', position: 'CPA', role: 'staff', is_owner: 1, email: 'x@y.ph' }, pc);
+  const me2 = await OK('GET', '/api/me', null, pc);
+  assert.deepEqual([me2.user.role, me2.user.is_owner, me2.user.email, me2.user.phone], ['admin', false, pf.email, '+63 917 123 4567']);
+  assert.equal((await H('PUT', '/api/profile', { name: 'X' })).status, 401);                                          // a visitor who is not signed in changes nothing
+  // staff: their own profile yes, the firm's details no; the team list carries the details
+  const fid = (await firmRow(pf.email)).id;
+  await OK('PUT', `/api/owner/firms/${fid}`, { plan: 'pro', plan_expires: `${Y + 1}-12-31` }, own);
+  await OK('POST', '/api/users', { name: 'Jun Staff', email: 'jun@profile.ph', password: 'password-123', role: 'staff' }, pc);
+  const sc = (await H('POST', '/api/login', { email: 'jun@profile.ph', password: 'password-123' })).cookie;
+  await OK('PUT', '/api/profile', { name: 'Jun dela Cruz', phone: '', position: 'Bookkeeper' }, sc);
+  assert.equal((await H('PUT', '/api/firm', { name: 'Hijacked', address: 'x' }, sc)).status, 403);
+  const team = await OK('GET', '/api/users', null, pc);
+  assert.deepEqual(team.map((u) => [u.name, u.phone || '', u.position || '']), [['Maria Santos', '+63 917 123 4567', 'CPA'], ['Jun dela Cruz', '', 'Bookkeeper']]);
+  // one member cannot touch another's profile: the route only ever writes the signed-in user
+  await OK('PUT', '/api/profile', { name: 'Jun dela Cruz', position: 'Bookkeeper', id: team[0].id, user_id: team[0].id }, sc);
+  assert.equal((await OK('GET', '/api/me', null, pc)).user.name, 'Maria Santos');
+  // the platform owner sees the contact person of each firm and can list its people; nobody else can
+  const row = await firmRow(pf.email);
+  assert.deepEqual([row.name, row.address, row.contact, row.phone, row.position], ['Santos Accounting', 'Quezon City, Metro Manila', 'Maria Santos', '+63 917 123 4567', 'CPA']);
+  const people = await OK('GET', `/api/owner/firms/${fid}/people`, null, own);
+  assert.deepEqual(people.map((u) => [u.name, u.email, u.role, u.position || '']), [['Maria Santos', pf.email, 'admin', 'CPA'], ['Jun dela Cruz', 'jun@profile.ph', 'staff', 'Bookkeeper']]);
+  assert.ok(people.every((u) => !('pass' in u)));                                                                      // never the password hash
+  assert.equal((await H('GET', `/api/owner/firms/${fid}/people`, null, pc)).status, 403);
+  // the data export and the activity log carry the new details
+  const ex = await OK('GET', '/api/export', null, pc);
+  assert.equal(ex.firm.address, 'Quezon City, Metro Manila'); assert.equal(ex.users[0].phone, '+63 917 123 4567'); assert.equal(ex.users[1].position, 'Bookkeeper');
+  const lg = await logOf(pc);
+  for (const a of ['Updated own profile|', 'Updated the firm details|']) assert.ok(lg.includes(a), a);
+  }
+  t('profiles: members edit their own details, the admin the firm, the owner sees who is behind each firm');
   publicServer.close();
 
   console.log(`\nAll ${n} test groups passed.`);

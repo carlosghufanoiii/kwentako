@@ -86,6 +86,8 @@ const DUMMY_PASS = hashPass(crypto.randomBytes(24).toString('hex')); // nobody's
   if (!cols.includes('region')) db.exec("ALTER TABLE clients ADD COLUMN region TEXT NOT NULL DEFAULT 'ph'; ALTER TABLE clients ADD COLUMN country TEXT; ALTER TABLE clients ADD COLUMN currency TEXT NOT NULL DEFAULT 'PHP'; ALTER TABLE clients ADD COLUMN tax_name TEXT NOT NULL DEFAULT 'VAT'; ALTER TABLE clients ADD COLUMN tax_rate REAL NOT NULL DEFAULT 12;");
 }
 if (!all('PRAGMA table_info(sales)').some((c) => c.name === 'cwt_atc')) db.exec('ALTER TABLE sales ADD COLUMN cwt_atc TEXT');
+// profile details a member may add, so the firm's own team and KwentaKo support know who they are dealing with (all optional)
+for (const [t, c] of [['users', 'phone'], ['users', 'position'], ['firms', 'address']]) if (!all(`PRAGMA table_info(${t})`).some((x) => x.name === c)) db.exec(`ALTER TABLE ${t} ADD COLUMN ${c} TEXT`);
 if (!all('PRAGMA table_info(journals)').some((c) => c.name === 'demo')) db.exec('ALTER TABLE journals ADD COLUMN demo INTEGER NOT NULL DEFAULT 0'); // 1 = posted by "Load sample client"
 // Ids of firms, users and clients are never handed out twice. SQLite alone gives the id of a deleted newest row to the
 // next row, and an old log line or payment reference would then point at a stranger's firm, user or client.
@@ -663,13 +665,13 @@ route('POST', '/api/logout', ({ req, res }) => {
 }, { public: true });
 route('GET', '/api/me', ({ user, firm, req }) => {
   const plan = planOf(firm);
-  return { user: { id: user.id, name: user.name, email: user.email, role: user.role, is_owner: !!user.is_owner },
-    firm: { id: firm.id, name: firm.name, plan: plan.key, plan_name: plan.name, plan_expires: plan.key === 'free' ? null : firm.plan_expires, owner_firm: holdsOwner(firm.id) },
+  return { user: { id: user.id, name: user.name, email: user.email, role: user.role, is_owner: !!user.is_owner, phone: user.phone || '', position: user.position || '' },
+    firm: { id: firm.id, name: firm.name, address: firm.address || '', plan: plan.key, plan_name: plan.name, plan_expires: plan.key === 'free' ? null : firm.plan_expires, owner_firm: holdsOwner(firm.id) },
     limits: { clients: plan.clients, users: plan.users, tx: plan.tx }, features: plan.features, quota: plan.quota, usage: usage(firm.id), seen_from: clientIp(req) };
 });
 
 /* ---------- team ---------- */
-route('GET', '/api/users', ({ firm }) => all('SELECT id,name,email,role,created_at FROM users WHERE firm_id=? ORDER BY id', firm.id));
+route('GET', '/api/users', ({ firm }) => all('SELECT id,name,email,phone,position,role,created_at FROM users WHERE firm_id=? ORDER BY id', firm.id));
 route('POST', '/api/users', ({ firm, body }) => {
   const plan = planOf(firm);
   if (usage(firm.id).users >= plan.users) upgradeErr(`The ${plan.name} plan allows ${plan.users} user(s). Upgrade to add more team members.`);
@@ -683,6 +685,19 @@ route('POST', '/api/users', ({ firm, body }) => {
 route('DELETE', '/api/users/:id', ({ firm, user, params }) => {
   if (Number(params.id) === user.id) bad('You cannot remove yourself');
   run('DELETE FROM users WHERE id=? AND firm_id=? AND is_owner=0', Number(params.id), firm.id);
+}, { admin: true });
+
+/* ---------- profile: who the member and the firm are (seen by the firm's own team and by KwentaKo support) ---------- */
+const phoneOf = (v) => { const p = str(v, 30); if (p && !/^\+?[0-9][0-9 ()-]{5,22}[0-9]$/.test(p)) bad('Enter a valid mobile number, for example 0917 123 4567'); return p; };
+route('PUT', '/api/profile', ({ user, body }) => {
+  const name = str(body.name, 80);
+  if (!name) bad('Your name is required');
+  run('UPDATE users SET name=?, phone=?, position=? WHERE id=?', name, phoneOf(body.phone), str(body.position, 80), user.id);
+});
+route('PUT', '/api/firm', ({ firm, body }) => {
+  const name = str(body.name, 120);
+  if (!name) bad('The firm name is required');
+  run('UPDATE firms SET name=?, address=? WHERE id=?', name, str(body.address, 200), firm.id);
 }, { admin: true });
 
 /* ---------- clients ---------- */
@@ -1202,7 +1217,7 @@ route('GET', '/api/owner', () => {
     settings: { gcash_number: setting('gcash_number'), gcash_name: setting('gcash_name'), pay_note: setting('pay_note'), ganap_project: ganapProject(), legal_name: setting('legal_name', 'MAGIA Philippines'), legal_address: setting('legal_address'), legal_email: setting('legal_email'), legal_dpo: setting('legal_dpo') },
     ganap: { secret_set: !!ganapSecret(), events: all("SELECT * FROM ganap_events WHERE status IN ('unmatched','ignored') ORDER BY created_at DESC LIMIT 50").map((e) => Object.assign(e, { amount: P(e.amount) })) },
     firms: all(`SELECT f.*, (SELECT COUNT(*) FROM users u WHERE u.firm_id=f.id) users, (SELECT COUNT(*) FROM clients c WHERE c.firm_id=f.id) clients,
-      (SELECT email FROM users u WHERE u.firm_id=f.id ORDER BY id LIMIT 1) email FROM firms f ORDER BY f.id DESC`).map((f) => Object.assign(f, { active_plan: planOf(f).key })),
+      u.email, u.name contact, u.phone, u.position FROM firms f LEFT JOIN users u ON u.id=(SELECT MIN(id) FROM users WHERE firm_id=f.id) ORDER BY f.id DESC`).map((f) => Object.assign(f, { active_plan: planOf(f).key })),
     // every payment that waits for a decision (oldest first, never cut off), then the newest 100 decided ones
     payments: all("SELECT b.*, f.name firm, f.plan firm_plan, f.plan_expires firm_expires FROM billing b JOIN firms f ON f.id=b.firm_id WHERE b.status='pending' ORDER BY b.id LIMIT 2000")
       .concat(all("SELECT b.*, f.name firm FROM billing b JOIN firms f ON f.id=b.firm_id WHERE b.status<>'pending' ORDER BY b.id DESC LIMIT 100")).map(pay),
@@ -1220,6 +1235,7 @@ route('POST', '/api/owner/payments/:id', ({ params, body }) => tx(() => {
   run('UPDATE billing SET status=?, note=?, decided_at=? WHERE id=?', ok ? 'approved' : 'rejected', str(body.note), now(), b.id);
   if (ok) activate(b.firm_id, b.plan, b.months);
 }), { owner: true });
+route('GET', '/api/owner/firms/:id/people', ({ params }) => all('SELECT id,name,email,phone,position,role,created_at FROM users WHERE firm_id=? ORDER BY id', Number(params.id)), { owner: true });
 route('PUT', '/api/owner/firms/:id', ({ params, body }) => {
   if (!PLANS[body.plan]) bad('Invalid plan');
   const f = get('SELECT id FROM firms WHERE id=?', Number(params.id));
@@ -1894,7 +1910,7 @@ const AUDIT = [
   ['PUT', /^c\/\d+\/filings\/(\d+)$/, 'Updated filing #$1'], ['PUT', /^c\/\d+\/lock$/, 'Changed the books lock date'],
   ['POST', /^c\/\d+\/accounts$/, 'Added an account'], ['PUT', /^c\/\d+\/accounts\/(\d+)$/, 'Edited account #$1'], ['POST', /^c\/\d+\/contacts$/, 'Added a contact'], ['PUT', /^c\/\d+\/contacts\/(\d+)$/, 'Edited contact #$1'], ['DELETE', /^c\/\d+\/contacts\/(\d+)$/, 'Deleted contact #$1'],
   ['POST', /^clients$/, 'Added a client'], ['PUT', /^c\/\d+$/, 'Edited the client profile'], ['POST', /^demo$/, 'Loaded the sample client'],
-  ['POST', /^users$/, 'Added a team member'], ['DELETE', /^users\/(\d+)$/, 'Removed team member #$1'], ['POST', /^users\/(\d+)\/password$/, 'Reset the password of user #$1'], ['POST', /^password$/, 'Changed own password'],
+  ['POST', /^users$/, 'Added a team member'], ['DELETE', /^users\/(\d+)$/, 'Removed team member #$1'], ['POST', /^users\/(\d+)\/password$/, 'Reset the password of user #$1'], ['POST', /^password$/, 'Changed own password'], ['PUT', /^profile$/, 'Updated own profile'], ['PUT', /^firm$/, 'Updated the firm details'],
   ['POST', /^billing\/pay$/, 'Submitted a plan payment'], ['POST', /^billing\/ganap$/, 'Started an online payment through Ganap'],['POST', /^owner\/payments\/(\d+)$/, 'Decided plan payment #$1'], ['PUT', /^owner\/firms\/(\d+)$/, 'Set the plan of firm #$1'],
   ['POST', /^owner\/firms\/(\d+)\/reset-password$/, 'Reset the admin password of firm #$1'], ['PUT', /^owner\/settings$/, 'Changed platform settings'],
   ['POST', /^c\/\d+\/employees$/, 'Added an employee'], ['PUT', /^c\/\d+\/employees\/(\d+)$/, 'Edited employee #$1'], ['DELETE', /^c\/\d+\/employees\/(\d+)$/, 'Removed employee #$1'],
@@ -1975,8 +1991,8 @@ route('POST', '/api/owner/firms/:id/reset-password', ({ params }) => {
 // data portability and erasure (Data Privacy Act: rights to access, portability and erasure)
 function firmData(firm) {
   const rows = (sql, id) => all(sql, id);
-  return { exported_at: now(), format: 'kwentako-export-1', firm: { id: firm.id, name: firm.name, plan: firm.plan, plan_expires: firm.plan_expires, created_at: firm.created_at },
-    users: rows('SELECT id,name,email,role,created_at,agreed_at FROM users WHERE firm_id=?', firm.id),
+  return { exported_at: now(), format: 'kwentako-export-1', firm: { id: firm.id, name: firm.name, address: firm.address, plan: firm.plan, plan_expires: firm.plan_expires, created_at: firm.created_at },
+    users: rows('SELECT id,name,email,phone,position,role,created_at,agreed_at FROM users WHERE firm_id=?', firm.id),
     billing: rows('SELECT plan,months,amount,ref_no,status,note,created_at,decided_at FROM billing WHERE firm_id=?', firm.id),
     clients: rows('SELECT * FROM clients WHERE firm_id=?', firm.id).map((c) => Object.assign(c, {
       accounts: rows('SELECT * FROM accounts WHERE client_id=?', c.id), contacts: rows('SELECT * FROM contacts WHERE client_id=?', c.id),

@@ -139,10 +139,11 @@ Q('#authForm').onsubmit = async (e) => {
 
 /* ---------- shell ---------- */
 const NAV = [
-  ['Firm', [['dashboard', 'Dashboard'], ['clients', 'Clients'], ['calc', 'BIR Calculators'], ['intl', 'International'], ['deadlines', 'Deadlines'], ['work', 'Work Tracker'], ['fees', 'Client Billing'], ['billing', 'Plan & Billing'], ['team', 'Team'], ['activity', 'Activity Log'], ['help', 'Help']]],
+  ['Firm', [['dashboard', 'Dashboard'], ['clients', 'Clients'], ['calc', 'BIR Calculators'], ['intl', 'International'], ['deadlines', 'Deadlines'], ['work', 'Work Tracker'], ['fees', 'Client Billing'], ['billing', 'Plan & Billing'], ['team', 'Team'], ['profile', 'My Profile'], ['activity', 'Activity Log'], ['help', 'Help']]],
   ['Client books', [['c/overview', 'Overview'], ['c/sales', 'Sales'], ['c/purchases', 'Purchases & Expenses'], ['c/journal', 'Journal & Books'], ['c/reports', 'Financial Reports'], ['c/recon', 'Bank Reconciliation'], ['c/payroll', 'Payroll'], ['c/assets', 'Fixed Assets'], ['c/tax', 'BIR Tax'], ['c/filing', 'Filing Center'], ['c/compliance', 'Compliance'], ['c/accounts', 'Chart of Accounts'], ['c/contacts', 'Customers & Suppliers']]],
 ];
 const ICONS = {
+  profile: '<circle cx="12" cy="8" r="4"/><path d="M4 20.5a8 8 0 0 1 16 0"/>',
   dashboard: '<rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/>',
   clients: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.5a6.5 6.5 0 0 1 3.5 5.5"/>',
   calc: '<rect x="5" y="3" width="14" height="18" rx="2.5"/><path d="M8.5 7.5h7M8.5 12h.01M12 12h.01M15.5 12h.01M8.5 16h.01M12 16h.01M15.5 16h.01"/>',
@@ -200,7 +201,7 @@ function shell() {
       ${p.firm.plan === 'free' ? '<a class="up" href="#/billing">Upgrade</a>' : ''}</div>
     <div class="side-acts m-only"><button id="mTheme">${svg(dark ? KI.sun : KI.moon)}${dark ? 'Light mode' : 'Dark mode'}</button><button id="mOut">${svg('<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l-5-5 5-5M5 12h11"/>')}Sign out</button></div>`;
   Q('#top').innerHTML = `<button class="icon-btn m-only" id="navBtn" aria-label="Open menu">${svg('<path d="M4 7h16M4 12h16M4 17h16"/>')}</button><span class="muted">Client</span><select id="clientSel">${S.clients.length ? '' : '<option>No clients yet</option>'}${S.clients.map((c) => `<option value="${c.id}"${c.id === S.cid ? ' selected' : ''}>${esc(c.name)}${c.region === 'intl' ? ' (' + esc(c.currency) + ')' : ''}</option>`).join('')}</select>
-    <span class="sp"></span>${p.firm.plan === 'free' ? `<a class="up-m" href="#/billing">${svg(KI.star)}Upgrade</a>` : ''}<div class="who"><span><b>${esc(p.user.name)}</b><small>${esc(p.firm.name)}</small></span><div class="avatar">${esc(initials(p.user.name))}</div></div><button class="icon-btn" id="theme" title="Switch between light and dark" aria-label="Switch between light and dark">${svg(document.documentElement.dataset.theme === 'dark' ? KI.sun : KI.moon)}</button><button class="btn ghost small" id="logout">Sign out</button>`;
+    <span class="sp"></span>${p.firm.plan === 'free' ? `<a class="up-m" href="#/billing">${svg(KI.star)}Upgrade</a>` : ''}<a class="who" href="#/profile" title="My profile"><span><b>${esc(p.user.name)}</b><small>${esc(p.firm.name)}</small></span><div class="avatar">${esc(initials(p.user.name))}</div></a><button class="icon-btn" id="theme" title="Switch between light and dark" aria-label="Switch between light and dark">${svg(document.documentElement.dataset.theme === 'dark' ? KI.sun : KI.moon)}</button><button class="btn ghost small" id="logout">Sign out</button>`;
   Q('#theme').onclick = () => { setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'); shell(); };
   Q('#clientSel').onchange = (e) => { S.cid = Number(e.target.value); localStorage.kk_cid = S.cid; if (!location.hash.startsWith('#/c/')) location.hash = '#/c/overview'; else render(); };
   const signOut = async () => { await api('POST', '/api/logout'); location.hash = ''; location.reload(); };
@@ -1156,6 +1157,7 @@ const HELP = [
     ['Who can see my data, and can I get a copy or delete it?', 'Only the users of your firm can see your clients and books. The firm admin can download a full copy or delete the firm account under <a href="#/team">Team</a>. Details are in the <a href="/privacy.html" target="_blank">Privacy Policy</a> and the <a href="/terms.html" target="_blank">Terms of Service</a>.'],
     ['How do I stop a filed period from changing?', 'Open <b>Journal &amp; Books</b> and set the <b>Books lock</b> date, for example the last day of the quarter you just filed. Entries dated on or before that date can no longer be added or deleted until a firm admin unlocks it.'],
     ['Where can I see who changed what?', 'The firm admin can open <a href="#/activity">Activity Log</a>. It lists every change with the user, the client and the time.'],
+    ['How do I change my name, mobile number or firm name?', 'Open <a href="#/profile">My Profile</a>. Everyone can update their own name, mobile number and position; the firm admin can also change the firm name and address. Your sign-in email cannot be changed there.'],
     ['I forgot my password.', 'Ask your firm admin to reset it under <a href="#/team">Team</a>. If you are the firm admin, contact KwentaKo support and a temporary password will be issued.'],
     ['Are these books registered with the BIR?', 'No. KwentaKo is a working tool for keeping books and preparing returns. It is not a BIR-registered Computerized Accounting System, and it does not file returns for you. Keep your official registered books as the BIR requires, and review every figure before filing.'],
     ['How do I import sales or expenses from Excel? (Pro)', 'Open <b>Sales</b> or <b>Purchases &amp; Expenses</b> and press <b>Import CSV</b>. Download the template, fill it in Excel, save it as CSV, then choose the file. KwentaKo checks every row first and lists any problem by row number. Nothing is saved until all rows pass, and each row posts its own journal entry just like a manual entry.'],
@@ -1302,12 +1304,30 @@ VIEWS.billing = async () => {
 VIEWS.team = async () => {
   const users = await api('GET', '/api/users'), admin = S.me.user.role === 'admin';
   page('Team', admin ? `<button class="btn" id="add">Add team member</button>` : '', `<p class="muted">${users.length} of ${S.me.limits.users} user(s) on the ${esc(S.me.firm.plan_name)} plan.</p>` +
-    table([{ t: 'Name', f: (u) => esc(u.name) }, { t: 'Email', f: (u) => esc(u.email) }, { t: 'Role', f: (u) => `<span class="pill ${u.role === 'admin' ? '' : 'gray'}">${u.role}</span>` },
+    table([{ t: 'Name', f: (u) => esc(u.name) + (u.position ? `<div class="muted">${esc(u.position)}</div>` : '') }, { t: 'Email', f: (u) => esc(u.email) }, { t: 'Mobile', f: (u) => esc(u.phone) }, { t: 'Role', f: (u) => `<span class="pill ${u.role === 'admin' ? '' : 'gray'}">${u.role}</span>` },
       { t: '', f: (u) => (admin && u.id !== S.me.user.id ? `<button class="btn ghost small" data-rp="${u.id}">Reset password</button> <button class="btn danger small" data-del="${u.id}">Remove</button>` : '') }], users) + teamExtras(admin));
   bindTeamExtras(users);
   if (admin) Q('#add').onclick = () => openForm({ title: 'Add team member', fields: [{ k: 'name', label: 'Name', req: true }, { k: 'email', label: 'Email', type: 'email', req: true }, { k: 'password', label: 'Temporary password (8+ characters)', type: 'password', req: true }, { k: 'role', label: 'Role', type: 'select', options: [['staff', 'Staff'], ['admin', 'Admin']] }],
     onSubmit: async (v) => { await api('POST', '/api/users', v); await refreshMe(); render(); } });
   QA('[data-del]').forEach((b) => (b.onclick = async () => { if (confirm('Remove this user?')) { try { await api('DELETE', '/api/users/' + b.dataset.del); await refreshMe(); render(); } catch (err) { toast(err.message); } } }));
+};
+VIEWS.profile = async () => {
+  const u = S.me.user, f = S.me.firm, admin = u.role === 'admin';
+  page('My Profile', '', `<p class="muted">Tell us who you are. Your team sees these details under Team, and KwentaKo support uses them to reach the right person about your account. Only the names are required. See the <a href="/privacy.html" target="_blank">Privacy Policy</a>.</p>
+    <div class="card" style="margin-top:14px"><h3>About you</h3><form id="pfMe" class="grid" style="margin-top:10px">
+      <label>Full name<input name="name" value="${esc(u.name)}" maxlength="80" required></label>
+      <label>Email (used to sign in)<input value="${esc(u.email)}" disabled></label>
+      <label>Mobile number<input name="phone" type="tel" value="${esc(u.phone)}" maxlength="30" placeholder="0917 123 4567" autocomplete="tel"></label>
+      <label>Position or profession<input name="position" value="${esc(u.position)}" maxlength="80" placeholder="CPA, bookkeeper, business owner"></label>
+      <div class="err full"></div><div><button class="btn">Save my profile</button></div></form></div>
+    <div class="card" style="margin-top:16px"><h3>Your firm</h3>` + (admin ? `<form id="pfFirm" class="grid" style="margin-top:10px">
+      <label>Firm or business name<input name="name" value="${esc(f.name)}" maxlength="120" required></label>
+      <label>Address (city and province)<input name="address" value="${esc(f.address)}" maxlength="200" placeholder="Quezon City, Metro Manila"></label>
+      <div class="err full"></div><div><button class="btn">Save firm details</button></div></form>` : `<p style="margin:8px 0 0"><b>${esc(f.name)}</b>${f.address ? `<br><span class="muted">${esc(f.address)}</span>` : ''}</p><p class="muted" style="margin:6px 0 0">Only a firm admin can change these.</p>`) + `</div>
+    <p class="muted" style="margin-top:14px">To change your password, go to <a href="#/team">Team</a>.</p>`);
+  const bind = (sel, url, msg) => { const form = Q(sel); if (!form) return; form.onsubmit = async (e) => { e.preventDefault(); const btn = Q('button', form); btn.disabled = true; Q('.err', form).textContent = '';
+    try { await api('PUT', url, Object.fromEntries(new FormData(form))); await refreshMe(); shell(); render(); toast(msg); } catch (err) { Q('.err', form).textContent = err.message; btn.disabled = false; } }; };
+  bind('#pfMe', '/api/profile', 'Profile saved'); bind('#pfFirm', '/api/firm', 'Firm details saved');
 };
 VIEWS.owner = async () => {
   const o = await api('GET', '/api/owner');
@@ -1338,8 +1358,16 @@ VIEWS.owner = async () => {
       <label>Business address<input name="legal_address" value="${esc(o.settings.legal_address)}"></label><label>Data Protection Officer (name and email)<input name="legal_dpo" value="${esc(o.settings.legal_dpo)}"></label><div><button class="btn">Save</button></div></form></div>
     <h2>Payments</h2><p class="muted" style="margin:0 0 8px">Waiting payments come first, oldest on top, then the newest 100 that were decided. Look the reference up in GCash before you approve.</p>` + table([{ t: 'Date', f: (p) => esc(String(p.created_at || '').slice(0, 10)) }, { t: 'Firm', f: (p) => esc(p.firm) }, { t: 'Plan', f: (p) => esc(p.plan) }, { t: 'Months', n: 1, f: (p) => p.months }, { t: 'Amount', n: 1, f: (p) => peso(p.amount) }, { t: 'Reference', f: (p) => esc(p.ref_no) + payNote(p) },
       { t: 'Status', f: (p) => (p.status === 'pending' ? `<button class="btn small" data-ok="${p.id}">Approve</button> <button class="btn danger small" data-no="${p.id}">Reject</button>` : `<span class="pill ${p.status === 'approved' ? '' : 'red'}">${p.status}</span>`) }], payRows, { empty: 'No payments yet.' }) +
-    `<h2 style="margin-top:18px">Firms</h2>` + table([{ t: 'Firm', f: (f) => `<b>${esc(f.name)}</b><div class="muted">${esc(f.email)}</div>` }, { t: 'Plan', f: (f) => `<span class="pill ${f.active_plan === 'free' ? 'gray' : ''}">${f.active_plan}</span>` }, { t: 'Expires', f: (f) => esc(f.plan_expires || '') }, { t: 'Users', n: 1, f: (f) => f.users }, { t: 'Clients', n: 1, f: (f) => f.clients }, { t: 'Joined', f: (f) => esc(f.created_at.slice(0, 10)) },
-      { t: '', f: (f) => `<button class="btn ghost small" data-firm="${f.id}">Set plan</button> <button class="btn ghost small" data-fpw="${f.id}">Reset password</button>` }], o.firms));
+    `<h2 style="margin-top:18px">Firms</h2>` + table([{ t: 'Firm', f: (f) => `<b>${esc(f.name)}</b>${f.address ? `<div class="muted">${esc(f.address)}</div>` : ''}` }, { t: 'Contact', f: (f) => `${esc(f.contact)}${f.position ? `, ${esc(f.position)}` : ''}<div class="muted">${esc(f.email)}${f.phone ? ` · ${esc(f.phone)}` : ''}</div>` }, { t: 'Plan', f: (f) => `<span class="pill ${f.active_plan === 'free' ? 'gray' : ''}">${f.active_plan}</span>` }, { t: 'Expires', f: (f) => esc(f.plan_expires || '') }, { t: 'Users', n: 1, f: (f) => f.users }, { t: 'Clients', n: 1, f: (f) => f.clients }, { t: 'Joined', f: (f) => esc(f.created_at.slice(0, 10)) },
+      { t: '', f: (f) => `<button class="btn ghost small" data-fppl="${f.id}">People</button> <button class="btn ghost small" data-firm="${f.id}">Set plan</button> <button class="btn ghost small" data-fpw="${f.id}">Reset password</button>` }], o.firms));
+  QA('[data-fppl]').forEach((b) => (b.onclick = async () => {
+    const f = o.firms.find((x) => x.id == b.dataset.fppl);
+    try {
+      const people = await api('GET', `/api/owner/firms/${f.id}/people`);
+      modal(`<h2>People — ${esc(f.name)}</h2>${f.address ? `<p class="muted" style="margin:0 0 10px">${esc(f.address)}</p>` : ''}` + table([{ t: 'Name', f: (u) => `<b>${esc(u.name)}</b>${u.position ? `<div class="muted">${esc(u.position)}</div>` : ''}` }, { t: 'Email', f: (u) => esc(u.email) }, { t: 'Mobile', f: (u) => esc(u.phone) },
+        { t: 'Role', f: (u) => `<span class="pill ${u.role === 'admin' ? '' : 'gray'}">${u.role}</span>` }, { t: 'Joined', f: (u) => esc(String(u.created_at || '').slice(0, 10)) }], people) + `<div class="actions"><button class="btn ghost" data-close>Close</button></div>`, true);
+    } catch (err) { toast(err.message); }
+  }));
   Q('#lg').onsubmit = async (e) => { e.preventDefault(); await api('PUT', '/api/owner/settings', Object.fromEntries(new FormData(e.target))); toast('Saved'); };
   QA('[data-fpw]').forEach((b) => (b.onclick = async () => { const f = o.firms.find((x) => x.id == b.dataset.fpw); if (!confirm(`Reset the admin password of ${f.name}? Their current password stops working.`)) return;
     try { const r = await api('POST', `/api/owner/firms/${f.id}/reset-password`, {}); modal(`<h2>Temporary password</h2><p>Give this to <b>${esc(r.name)}</b> (${esc(r.email)}) through a channel you trust. It is shown only once.</p><div class="info" style="font-size:20px;font-weight:700;letter-spacing:1px;user-select:all">${esc(r.temp)}</div><p class="muted">They should change it under Team after signing in.</p><div class="actions"><button class="btn" data-close>Done</button></div>`); } catch (err) { toast(err.message); } }));

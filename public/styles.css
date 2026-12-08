@@ -124,7 +124,7 @@ label.check input{margin:0}
 #top{background:color-mix(in srgb,var(--surface) 88%,transparent);backdrop-filter:blur(10px);border-bottom:1px solid var(--line);padding:10px 28px;display:flex;gap:12px;align-items:center}
 #top select{max-width:340px;font-weight:600;background:var(--surface-3);border-color:transparent}
 #top .sp{flex:1}
-.who{display:flex;align-items:center;gap:10px;line-height:1.25;text-align:right}
+.who{display:flex;align-items:center;gap:10px;line-height:1.25;text-align:right;color:inherit;text-decoration:none}
 .who small{display:block;color:var(--muted)}
 .avatar{width:36px;height:36px;border-radius:50%;background:linear-gradient(135deg,#19c592,#064a38);color:#fff;display:grid;place-items:center;font-weight:700;font-size:13px;flex-shrink:0}
 .avatar.sq{border-radius:12px}.avatar.lg{width:52px;height:52px;font-size:18px;border-radius:15px}
