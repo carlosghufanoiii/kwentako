@@ -41,7 +41,12 @@ async function asc(method, url, body, quiet) {
   }
   return data;
 }
-const step = async (label, fn) => { try { const r = await fn(); console.log('OK  ', label, r ? '- ' + r : ''); } catch (e) { console.log('FAIL', label, '-', e.message); } };
+// `node asc.mjs listing <word>` runs only the steps whose label contains <word> (e.g. "age", "screenshots", "review")
+const ONLY = process.argv[3];
+const step = async (label, fn) => {
+  if (ONLY && !label.includes(ONLY)) return;
+  try { const r = await fn(); console.log('OK  ', label, typeof r === 'string' ? '- ' + r : ''); } catch (e) { console.log('FAIL', label, '-', e.message); }
+};
 
 const TEXT = {
   subtitle: 'Books & BIR tax for PH firms',
@@ -106,8 +111,8 @@ if (cmd === 'check') {
     // Only the questions this account's form actually has are answered; any it has that are not listed here are reported.
     const LEVELS = ['alcoholTobaccoOrDrugUseOrReferences', 'contests', 'gamblingSimulated', 'gunsOrOtherWeapons', 'horrorOrFearThemes', 'matureOrSuggestiveThemes', 'medicalOrTreatmentInformation',
       'profanityOrCrudeHumor', 'sexualContentGraphicAndNudity', 'sexualContentOrNudity', 'violenceCartoonOrFantasy', 'violenceRealistic', 'violenceRealisticProlongedGraphicOrSadistic'];
-    const YESNO = ['advertising', 'ageAssurance', 'gambling', 'healthOrWellnessTopics', 'lootBox', 'messagingAndChat', 'parentalControls', 'unrestrictedWebAccess', 'userGeneratedContent'];
-    const SKIP = /Override|kidsAgeBand|Url$/, attrs = {}, unknown = [];
+    const YESNO = ['advertising', 'ageAssurance', 'datingAndRelationships', 'gambling', 'healthOrWellnessTopics', 'lootBox', 'messagingAndChat', 'parentalControls', 'sharedLocation', 'socialMedia', 'socialMediaAgeRestricted', 'unrestrictedWebAccess', 'userGeneratedContent'];
+    const SKIP = /Override|kidsAgeBand|Url$|^grac/, attrs = {}, unknown = [];
     for (const k of Object.keys(ar.attributes)) {
       if (LEVELS.includes(k)) attrs[k] = 'NONE'; else if (YESNO.includes(k)) attrs[k] = false; else if (!SKIP.test(k)) unknown.push(k);
     }
@@ -172,6 +177,8 @@ if (cmd === 'check') {
   await asc('POST', '/v1/reviewSubmissionItems', { data: { type: 'reviewSubmissionItems', relationships: { reviewSubmission: { data: { type: 'reviewSubmissions', id: sub.id } }, appStoreVersion: { data: { type: 'appStoreVersions', id: ver.id } } } } });
   await asc('PATCH', `/v1/reviewSubmissions/${sub.id}`, { data: { type: 'reviewSubmissions', id: sub.id, attributes: { submitted: true } } });
   console.log('Submitted for App Review.');
+} else if (cmd === 'get') { // read-only look at any API path, e.g. node asc.mjs get /v1/apps
+  console.log(JSON.stringify(await asc('GET', process.argv[3]), null, 1));
 } else {
   console.log('Commands: check | bundle | listing | builds | submit   (see the top of asc.mjs)');
 }
