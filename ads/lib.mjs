@@ -47,7 +47,7 @@ export async function browser({ port = 9388, width = 1280, height = 800, scale =
   const go = async (url, wait = 800) => { await send('Page.navigate', { url }); await sleep(wait); };
   await send('Runtime.enable'); await send('Page.enable');
   await size(width, height, scale);
-  const close = () => { try { ws.close(); } catch {} proc.kill(); setTimeout(() => fs.rmSync(prof, { recursive: true, force: true }), 1500).unref?.(); };
+  const close = () => { try { ws.close(); } catch {} proc.kill(); setTimeout(() => { try { fs.rmSync(prof, { recursive: true, force: true }); } catch { /* the browser still holds it; the temp folder is cleaned later */ } }, 1500).unref?.(); };
   return { send, ev, shot, go, size, errors, close };
 }
 

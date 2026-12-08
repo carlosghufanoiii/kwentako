@@ -66,6 +66,7 @@ function buildScene(s, i, last) {
   }
   if (s.kind === 'chips') { const w = el('div', 'chips'); s.chips.forEach((c, k) => w.append(css(el('div', 'chip pop', c), { '--o': 0.15 + k * 0.22 }))); box.append(w); }
   sc.append(box);
+  if (s.kick) sc.append(css(el('div', 'kick pop', s.kick), { '--o': 0.35 }));
   if (!V && s.step) sc.append(css(el('div', 'step in', s.step), { '--o': 0.1 }));
   sc.append(css(el('div', 'cap in' + (V && s.cap.replace(/<[^>]+>/g, '').length > 34 ? ' small' : ''), `<span>${V ? s.cap : s.cap.replace(/<br>/g, ' ')}</span>`), { '--o': 0.2 }));
   if (!V) sc.append(css(el('div', 'sub in', `<span>${s.vo.replace(/B\.I\.R\./g, 'BIR').replace(/Kwenta Ko/g, 'KwentaKo').replace(/e-BIR Forms/g, 'eBIRForms').replace(/O\.S\.D\./g, 'OSD')}</span>`), { '--o': 0.3 }));
@@ -73,8 +74,8 @@ function buildScene(s, i, last) {
 }
 
 // Background music, generated here (no samples, so nothing to license): soft pad + plucked arpeggio + bass + light kick, C-G-Am-F at 100 bpm.
-function addMusic(ctx, total, level = 0.55) {
-  const beat = 60 / 100, bar = beat * 4, hz = (m) => 440 * 2 ** ((m - 69) / 12);
+function addMusic(ctx, total, level = 0.55, bpm = 100) {
+  const beat = 60 / bpm, bar = beat * 4, hz = (m) => 440 * 2 ** ((m - 69) / 12);
   const master = ctx.createGain(); master.connect(ctx.destination);
   master.gain.setValueAtTime(0, 0); master.gain.linearRampToValueAtTime(level, 0.6);
   master.gain.setValueAtTime(level, Math.max(0.7, total - 1.6)); master.gain.linearRampToValueAtTime(0, total);
@@ -103,13 +104,17 @@ function addMusic(ctx, total, level = 0.55) {
 let anims = [], enc, aenc, muxer, mixed, total = 0, encErr = null;
 
 window.prep = async () => {
-  const manifest = await (await fetch('audio/manifest.json')).json();
+  const manifest = await fetch('audio/manifest.json').then((r) => (r.ok ? r.json() : {})).catch(() => ({})); // silent ads need no voice clips
   const actx = new OfflineAudioContext(2, SR, SR);
   let t = 0;
   for (let i = 0; i < ad.scenes.length; i++) {
     const s = ad.scenes[i];
-    s.buf = await actx.decodeAudioData(await (await fetch('audio/' + manifest[s.key || `${ad.id}-${i}`])).arrayBuffer());
-    s.start = t; s.dur = LEAD + s.buf.duration + GAP + (i === ad.scenes.length - 1 ? TAIL : 0); t += s.dur;
+    const clip = ad.silent ? null : manifest[s.key || `${ad.id}-${i}`];
+    if (!clip && !ad.silent) throw new Error('no voice clip for scene ' + i + ': run voice.mjs, or mark the ad silent');
+    s.buf = clip ? await actx.decodeAudioData(await (await fetch('audio/' + clip)).arrayBuffer()) : null;
+    // silent ads (captions + music): each scene stays long enough to read its caption
+    const read = (s.cap || '').replace(/<[^>]+>/g, '').length + (s.chips ? s.chips.join(' ').length * 0.5 : 0);
+    s.start = t; s.dur = (s.buf ? LEAD + s.buf.duration + GAP : s.secs || Math.min(4.8, Math.max(2.6, 1.5 + read * 0.05))) + (i === ad.scenes.length - 1 ? TAIL : 0); t += s.dur;
   }
   total = t;
   document.body.style.setProperty('--total', total);
@@ -123,8 +128,8 @@ window.prep = async () => {
   // voice track
   const mix = new OfflineAudioContext(2, Math.ceil(total * SR), SR);
   const voice = mix.createGain(); voice.gain.value = 0.85; voice.connect(mix.destination);
-  for (const s of ad.scenes) { const src = mix.createBufferSource(); src.buffer = s.buf; src.connect(voice); src.start(s.start + LEAD); }
-  if (!new URLSearchParams(location.search).has('nomusic')) addMusic(mix, total);
+  for (const s of ad.scenes) { if (!s.buf) continue; const src = mix.createBufferSource(); src.buffer = s.buf; src.connect(voice); src.start(s.start + LEAD); }
+  if (!new URLSearchParams(location.search).has('nomusic')) addMusic(mix, total, ad.music ?? 0.55, ad.bpm ?? 100);
   mixed = await mix.startRendering();
   await window.seek(0);
   return { frames: Math.ceil(total * FPS), total, scenes: ad.scenes.map((s) => ({ start: s.start, dur: s.dur })), w: ad.w, h: ad.h };
@@ -136,7 +141,8 @@ window.encStart = async () => {
   muxer = new Muxer({ target: new ArrayBufferTarget(), fastStart: 'in-memory', firstTimestampBehavior: 'offset',
     video: { codec: 'avc', width: ad.w, height: ad.h, frameRate: FPS }, audio: { codec: 'aac', numberOfChannels: 2, sampleRate: SR } });
   enc = new VideoEncoder({ output: (c, m) => muxer.addVideoChunk(c, m), error: (e) => (encErr = String(e)) });
-  enc.configure({ codec: 'avc1.640028', width: ad.w, height: ad.h, bitrate: 9e6, // do not lower: at 2.5 Mbps this encoder produced a file that would not decode framerate: FPS, latencyMode: 'quality', avc: { format: 'avc' } });
+  // bitrate: do not lower; at 2.5 Mbps this encoder produced a file that would not decode
+  enc.configure({ codec: 'avc1.640028', width: ad.w, height: ad.h, bitrate: 9e6, framerate: FPS, latencyMode: 'quality', avc: { format: 'avc' } });
   aenc = new AudioEncoder({ output: (c, m) => muxer.addAudioChunk(c, m), error: (e) => (encErr = String(e)) });
   aenc.configure({ codec: 'mp4a.40.2', sampleRate: SR, numberOfChannels: 2, bitrate: 160000 });
   const L = mixed.getChannelData(0), R = mixed.getChannelData(1), N = 4800;

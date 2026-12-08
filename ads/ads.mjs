@@ -3,7 +3,7 @@
 // cap = what appears on screen (<b> = gold highlight)
 
 export const VOICE = { id: 'EXAVITQu4vr4xnSDxMaL', name: 'Sarah', model: 'eleven_multilingual_v2', settings: { stability: 0.45, similarity_boost: 0.8, style: 0.25, use_speaker_boost: true } };
-export const CTA_URL = ''; // e.g. 'kwentako.ph' once the app is online; shown on the last scene when set
+export const CTA_URL = 'kwentako.magia.ph'; // e.g. 'kwentako.ph' once the app is online; shown on the last scene when set
 export const POWERED = 'MAGIA Philippines'; // shown as "Powered by …" on the last scene
 export const TAGLINE = 'Accounting + BIR tax para sa mga accountant';
 
@@ -66,3 +66,53 @@ export const ADS = [
 const keyed = (ad, from, to) => ad.scenes.slice(from, to).map((s, i) => ({ ...s, key: `${ad.id}-${from + i}` }));
 ADS.push({ id: 'reel-all', title: 'Reel 4 — Pinagsama (deadline + 8% + Excel)', w: 1080, h: 1920,
   scenes: [...keyed(ADS[0], 0, 4), ...keyed(ADS[1], 0, 4), ...keyed(ADS[2], 0, 5)] });
+
+// ---------- Hype reels (2026-12-08): every feature, for accountants. Silent: captions + music, so they work muted in the feed. ----------
+const PRO = '★ PRO';
+ADS.push(
+  {
+    id: 'hype-lahat', title: 'Hype — Lahat ng kailangan ng accountant', w: 1080, h: 1920, silent: true, bpm: 116, music: 0.75,
+    scenes: [
+      { kind: 'hook', cap: 'Accountant ka?<br><b>Ilang Excel file pa?</b>', secs: 3.2,
+        files: ['Client A books FINAL.xlsx', 'VAT Q3 final-FINAL2.xlsx', 'Payroll new new.xlsx', 'DelaCruz 2307 (copy).xlsx', 'Depreciation sched v4.xlsx', 'Billing Nov REVISED.xlsx'] },
+      { kind: 'hook', cap: 'Isang app para sa<br><b>buong practice mo.</b>', secs: 2.8, big: ['1', 'app', 'lahat ng client'] },
+      { kind: 'shot', cap: 'Lahat ng client,<br><b>isang dashboard.</b>', ...M('m-dashboard', -180, -1450) },
+      { kind: 'shot', cap: 'I-record ang sales at gastos.<br><b>Kusa ang books at tax.</b>', ...M('m-c-overview', -120, -700) },
+      { kind: 'shot', cap: 'FS, trial balance, GL:<br><b>laging updated.</b>', ...M('m-c-reports', -120, -620) },
+      { kind: 'shot', cap: '8% o graduated?<br><b>Kita agad ang mas mababa.</b>', ...M('m-calc-ind', -1400, -2300) },
+      { kind: 'shot', cap: 'Worksheet ng bawat BIR form,<br><b>pati DAT files.</b>', ...M('m-c-filing', -960, -1900) },
+      { kind: 'shot', cap: 'Lahat ng deadline.<br><b>Iwas penalty.</b>', ...M('m-deadlines', -180, -900) },
+      { kind: 'shot', kick: PRO, cap: 'Payroll: SSS, PhilHealth,<br><b>Pag-IBIG at tax, kusa.</b>', ...M('m-c-payroll', -500, -1500) },
+      { kind: 'shot', kick: PRO, cap: 'Fixed assets.<br><b>Auto depreciation.</b>', ...M('m-c-assets', -560, -1450) },
+      { kind: 'shot', kick: PRO, cap: 'Month-end checklist<br><b>para sa buong team.</b>', ...M('m-work', -720, -1560) },
+      { kind: 'shot', kick: PRO, cap: 'Singilin ang client:<br><b>SOA in seconds.</b>', ...M('m-fees', -520, -1080) },
+      { kind: 'shot', cap: 'Kahit sa phone,<br><b>dala mo ang opisina.</b>', ...M('m-menu', 0, -700) },
+      { kind: 'chips', cap: 'At marami pa…', secs: 4.2,
+        chips: ['Bank reconciliation', 'CSV import', '1601-C', '2316 summary', 'SLSP & 2307', 'International VAT/GST', 'Team access', 'Activity log', 'Books lock', 'Email OTP security'] },
+      { kind: 'cta', cap: 'Libre: <b>3 clients</b><br>Pro: <b>₱499</b>/buwan', btn: 'Subukan nang libre', secs: 3 },
+    ],
+  },
+  {
+    id: 'hype-payroll', title: 'Hype — Payroll sa isang click', w: 1080, h: 1920, silent: true, bpm: 112, music: 0.7,
+    scenes: [
+      { kind: 'hook', cap: 'Payroll day na naman?', secs: 3,
+        tiles: [['SSS', 'Contributions', 'Due in 3d'], ['PhilHealth', 'Premiums', 'Due in 3d'], ['Pag-IBIG', 'Savings', 'Due in 5d'], ['1601-C', 'Withholding on wages', 'Due in 2d']] },
+      { kind: 'shot', kick: PRO, cap: 'Ilagay ang empleyado<br><b>isang beses lang.</b>', ...M('m-c-payroll', -500, -1700) },
+      { kind: 'compare', kick: PRO, cap: 'Isang click:<br><b>buong payroll register.</b>', note: 'Sample: 6 employees, Nov 2026',
+        rows: [['Gross pay', '₱193,500.00', 1], ['Contributions + tax', '₱21,928.60', 0.11], ['Net pay', '₱171,571.40', 0.89, 'ready']] },
+      { kind: 'chips', cap: 'Kasama na…', secs: 3.8, chips: ['Payslips', 'Employer share', 'Overtime & absences', 'Auto journal entry', '1601-C worksheet', '2316 summary', 'Minimum wage earners'] },
+      { kind: 'cta', cap: 'Payroll sa <b>Pro</b><br><b>₱499</b>/buwan', btn: 'Subukan nang libre', secs: 3 },
+    ],
+  },
+  {
+    id: 'hype-firm', title: 'Hype — Patakbuhin ang firm, hindi lang ang books', w: 1080, h: 1920, silent: true, bpm: 112, music: 0.7,
+    scenes: [
+      { kind: 'hook', cap: 'Sino na ang gumagawa<br><b>ng VAT ni Client A?</b>', secs: 3.2,
+        tiles: [['Client A', '2550Q preparation', 'Overdue'], ['Client B', 'Bank recon', 'Due today'], ['Client C', 'Payroll', 'Due in 2d'], ['Client D', 'Monthly report', 'Due in 4d']] },
+      { kind: 'shot', kick: PRO, cap: 'Work Tracker:<br><b>sino, ano, kailan.</b>', ...M('m-work', -720, -1700) },
+      { kind: 'shot', kick: PRO, cap: 'Client Billing:<br><b>SOA na may VAT at EWT.</b>', ...M('m-fees', -520, -1100) },
+      { kind: 'shot', kick: PRO, cap: 'Fixed assets:<br><b>depreciation, kusa.</b>', ...M('m-c-assets', -560, -1500) },
+      { kind: 'cta', cap: 'Pro: <b>₱499</b>/buwan<br>Firm: <b>₱1,299</b>', btn: 'Subukan nang libre', secs: 3 },
+    ],
+  },
+);

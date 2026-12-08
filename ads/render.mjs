@@ -9,13 +9,13 @@ import { ADS } from './ads.mjs';
 const args = process.argv.slice(2), stills = args.includes('--stills'), ids = args.filter((a) => !a.startsWith('--'));
 const FPS = 30;
 fs.mkdirSync(path.join(ROOT, 'out', 'stills'), { recursive: true });
-const srv = await serve(4630);
+const srv = await serve(4637);
 let port = 9390;
 for (const ad of ADS) {
   if (ids.length && !ids.includes(ad.id)) continue;
   const b = await browser({ port: port++, width: ad.w, height: ad.h });
   try {
-    await b.go(`http://127.0.0.1:4630/stage.html?ad=${ad.id}`, 1200);
+    await b.go(`http://127.0.0.1:4637/stage.html?ad=${ad.id}`, 1200);
     const info = await b.ev('window.prep()');
     console.log(`${ad.id}: ${info.total.toFixed(1)}s, ${info.frames} frames`);
     // one still per scene (near its end, when everything has animated in)

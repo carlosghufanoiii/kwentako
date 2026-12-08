@@ -2,9 +2,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { browser, serve, ROOT } from './lib.mjs';
-const srv = await serve(4632);
+const srv = await serve(4636);
 const b = await browser({ port: 9392, width: 800, height: 600 });
-await b.go('http://127.0.0.1:4632/package.json', 400);
+await b.go('http://127.0.0.1:4636/package.json', 400);
 for (const f of fs.readdirSync(path.join(ROOT, 'out')).filter((x) => x.endsWith('.mp4'))) {
   console.log(f, await b.ev(`(async()=>{
     const v=document.createElement('video'); v.muted=true; v.src='/out/${f}'; document.body.append(v);
