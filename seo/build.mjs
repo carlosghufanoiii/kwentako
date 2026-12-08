@@ -44,7 +44,7 @@ const head = ({ title, desc, canonical, graph }) => `<!DOCTYPE html>
 <meta name="twitter:card" content="summary_large_image">
 ${ld(graph)}
 <link rel="icon" type="image/svg+xml" href="/logo.svg">
-<link rel="stylesheet" href="${ver('styles.css')}">
+<link rel="stylesheet" href="/styles.css">
 <link rel="stylesheet" href="${ver('pages.css')}">
 </head>
 <body class="pub">
