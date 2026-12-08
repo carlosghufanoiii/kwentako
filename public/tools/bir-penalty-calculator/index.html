@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BIR Penalty Calculator: Surcharge, Interest and Compromise | KwentaKo</title>
+<meta name="description" content="Free BIR penalty calculator for late filing and late payment: 25% surcharge and 12% interest, or the lower EOPT rates for micro and small taxpayers.">
+<link rel="canonical" href="https://kwentako.magia.ph/tools/bir-penalty-calculator/">
+<meta name="theme-color" content="#064a38">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="KwentaKo">
+<meta property="og:locale" content="en_PH">
+<meta property="og:url" content="https://kwentako.magia.ph/tools/bir-penalty-calculator/">
+<meta property="og:title" content="BIR Penalty Calculator: Surcharge, Interest and Compromise">
+<meta property="og:description" content="Free BIR penalty calculator for late filing and late payment: 25% surcharge and 12% interest, or the lower EOPT rates for micro and small taxpayers.">
+<meta property="og:image" content="https://kwentako.magia.ph/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebApplication","@id":"https://kwentako.magia.ph/tools/bir-penalty-calculator/#calculator","name":"BIR penalty calculator for late filing and payment","url":"https://kwentako.magia.ph/tools/bir-penalty-calculator/","description":"Free BIR penalty calculator for late filing and late payment: 25% surcharge and 12% interest, or the lower EOPT rates for micro and small taxpayers.","applicationCategory":"FinanceApplication","operatingSystem":"Web browser","inLanguage":"en-PH","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"PHP"},"isPartOf":{"@id":"https://kwentako.magia.ph/#site"},"publisher":{"@id":"https://kwentako.magia.ph/#org"},"dateModified":"2026-12-08"},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"KwentaKo","item":"https://kwentako.magia.ph/"},{"@type":"ListItem","position":2,"name":"Free calculators","item":"https://kwentako.magia.ph/tools/"},{"@type":"ListItem","position":3,"name":"BIR penalties for late filing","item":"https://kwentako.magia.ph/tools/bir-penalty-calculator/"}]},{"@type":"FAQPage","mainEntity":[{"@type":"Question","name":"Is there a penalty if I file late but no tax is due?","acceptedAnswer":{"@type":"Answer","text":"There is no surcharge or interest because both are computed on the tax due. A compromise penalty for late filing may still be charged."}},{"@type":"Question","name":"How is the interest counted?","acceptedAnswer":{"@type":"Answer","text":"Per day, from the day after the due date until the tax is fully paid: basic tax × the yearly rate × days late ÷ 365."}},{"@type":"Question","name":"Who gets the lower EOPT rates?","acceptedAnswer":{"@type":"Answer","text":"Micro and small taxpayers under the Ease of Paying Taxes Act (RA 11976): those with gross sales under ₱20,000,000 a year. They pay a 10% surcharge and 6% interest instead of 25% and 12%."}},{"@type":"Question","name":"Is the interest computed on the surcharge too?","acceptedAnswer":{"@type":"Answer","text":"No. Interest is computed on the basic tax only. The surcharge and the compromise penalty are added separately."}}]}]}</script>
+<link rel="icon" type="image/svg+xml" href="/logo.svg">
+<link rel="stylesheet" href="/styles.css?v=d0bd0bb3">
+<link rel="stylesheet" href="/pages.css?v=a9690260">
+</head>
+<body class="pub">
+<header class="l-top"><a class="brand" href="/"><img src="/logo.svg" alt=""><span>Kwenta<b>Ko</b></span></a><nav><a href="/tools/">Free calculators</a><a href="/#features">Features</a><a href="/#pricing">Pricing</a><a class="btn small" href="/">Start free</a></nav></header>
+<main>
+<nav class="crumbs" aria-label="Breadcrumb"><a href="/">KwentaKo</a> › <a href="/tools/">Free calculators</a> › <span>BIR penalties for late filing</span></nav>
+<h1>BIR penalty calculator for late filing and payment</h1>
+<p class="lead">Enter the basic tax, the due date and the date you will pay. The calculator adds the surcharge and the interest, using the lower rates for micro and small taxpayers when you choose that classification.</p>
+<section class="calc-body" aria-label="Calculator">
+<form class="card" data-calc="pen"><div class="grid"><label>Basic tax due<input name="taxDue" type="number" step="any" inputmode="decimal" placeholder="0" value="50000"></label><label>Due date<input name="dueDate" type="date" value="2026-04-15"></label><label>Date of payment<input name="payDate" type="date" value="2026-07-14"></label><label>Taxpayer classification<select name="tier"><option value="medium" selected>Medium / large (₱20M gross sales and above)</option><option value="small">Small (₱3M to under ₱20M)</option><option value="micro">Micro (under ₱3M)</option></select></label><label>Compromise penalty<input name="compromise" type="number" step="any" inputmode="decimal" placeholder="0" value=""></label><label class="check full"><input type="checkbox" name="fraud"> Willful neglect or fraudulent return (50% surcharge)</label></div>
+<div class="actions noprint"><button type="button" class="btn ghost small" data-clear>Clear the amounts</button></div></form>
+<div class="card result-card"><h2>Result</h2><table class="result"><tbody id="calc-result" aria-live="polite"><tr><td>Days late</td><td class="n">90</td></tr><tr><td>Surcharge (25%)</td><td class="n">₱12,500.00</td></tr><tr><td>Interest (12% per year)</td><td class="n">₱1,479.45</td></tr><tr><td>Compromise penalty</td><td class="n">₱0.00</td></tr><tr class="b"><td>TOTAL AMOUNT PAYABLE</td><td class="n">₱63,979.45</td></tr></tbody></table>
+<div class="actions noprint"><button type="button" class="btn ghost small" data-copy>Copy link</button><a class="btn ghost small" href="https://www.facebook.com/sharer/sharer.php?u=https%3A%2F%2Fkwentako.magia.ph%2Ftools%2Fbir-penalty-calculator%2F" target="_blank" rel="noopener">Share on Facebook</a><button type="button" class="btn ghost small" data-print>Print</button></div></div>
+</section>
+<p class="muted fine">The amounts shown at first are an example. Type your own figures and the result updates as you type. Nothing you enter leaves your browser.</p>
+<article class="prose">
+<h2>How BIR penalties are computed</h2>
+<div class="tw"><table><thead><tr><th>Penalty</th><th>Medium and large taxpayers</th><th>Micro and small taxpayers (EOPT Act)</th></tr></thead><tbody>
+<tr><td><b>Surcharge</b>, once, on the basic tax</td><td>25%</td><td>10%</td></tr>
+<tr><td><b>Interest</b> per year on the basic tax, counted by the day until it is paid</td><td>12%</td><td>6%</td></tr>
+<tr><td><b>Compromise penalty</b></td><td colspan="2">An amount from the BIR's schedule of compromise penalties, based on the tax due. Enter it yourself.</td></tr>
+</tbody></table></div>
+<p>The surcharge is 50% when there is willful neglect to file or a false or fraudulent return. Micro taxpayers are those with gross sales under ₱3,000,000 a year, and small taxpayers those with ₱3,000,000 to under ₱20,000,000.</p>
+<h3>Worked example</h3>
+<p>A tax of ₱50,000 was due on April 15 and is paid on July 14, which is 90 days late.</p>
+<ul>
+<li><b>Medium or large taxpayer:</b> surcharge ₱12,500.00; interest ₱50,000 × 12% × 90 ÷ 365 = ₱1,479.45. Total payable before any compromise penalty: <b>₱63,979.45</b>.</li>
+<li><b>Micro or small taxpayer:</b> surcharge ₱5,000.00; interest ₱739.73. Total: <b>₱55,739.73</b>.</li>
+</ul>
+<h2>Common questions</h2>
+<details class="faq"><summary>Is there a penalty if I file late but no tax is due?</summary><div class="faq-a">There is no surcharge or interest because both are computed on the tax due. A compromise penalty for late filing may still be charged.</div></details>
+<details class="faq"><summary>How is the interest counted?</summary><div class="faq-a">Per day, from the day after the due date until the tax is fully paid: basic tax × the yearly rate × days late ÷ 365.</div></details>
+<details class="faq"><summary>Who gets the lower EOPT rates?</summary><div class="faq-a">Micro and small taxpayers under the Ease of Paying Taxes Act (RA 11976): those with gross sales under ₱20,000,000 a year. They pay a 10% surcharge and 6% interest instead of 25% and 12%.</div></details>
+<details class="faq"><summary>Is the interest computed on the surcharge too?</summary><div class="faq-a">No. Interest is computed on the basic tax only. The surcharge and the compromise penalty are added separately.</div></details>
+</article>
+<section class="cta">
+<div><h2>Stop retyping these figures for every client.</h2>
+<p>KwentaKo is accounting software for Filipino accountants and bookkeepers. Record each client's sales and purchases once, and the VAT, percentage tax, withholding and income tax worksheets are computed from the books, with financial statements and a deadline tracker. Free for up to 3 clients.</p></div>
+<a class="btn big" href="/">Start free</a>
+</section>
+<section class="more"><h2>Related calculators</h2><div class="tool-grid"><a class="tool-card" href="/tools/income-tax-calculator/"><b>Income tax: self-employed and professionals</b><span>Compare the 8% option, itemized deductions and the 40% OSD side by side.</span></a><a class="tool-card" href="/tools/vat-payable-calculator/"><b>VAT payable (2550Q)</b><span>Output VAT less input VAT for the quarter, with carry-over.</span></a><a class="tool-card" href="/tools/percentage-tax-calculator/"><b>Percentage tax (2551Q)</b><span>3% of quarterly gross sales or receipts for non-VAT taxpayers.</span></a></div><p><a href="/tools/">See all free calculators</a></p></section>
+</main>
+<footer class="l-foot"><a class="brand" href="/" style="font-size:15px"><img src="/logo.svg" alt="" style="width:22px;height:22px;border-radius:6px"><span>Kwenta<b>Ko</b></span></a><span>Computed from rates published by the BIR, SSS, PhilHealth and Pag-IBIG. A calculator is not tax advice: always review figures against the latest issuances before filing.</span><span><a href="/tools/">Free calculators</a> · <a href="/terms.html">Terms</a> · <a href="/privacy.html">Privacy</a></span></footer>
+<script src="/tax.js?v=3594b71a"></script>
+<script src="/calc.js?v=4c95f7b6"></script>
+</body>
+</html>

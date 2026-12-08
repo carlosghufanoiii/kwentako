@@ -1116,6 +1116,55 @@ async function envCheck() {
   assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [1200, 630]);                                          // the size link previews expect
   }
   t('search engines: page description, link preview image, structured data in step with the prices, robots.txt and sitemap');
+
+  // free public calculators under /tools/: each page stands on its own for a search engine, and its figures come from tax.js
+  {
+  const SITE = 'https://kwentako.magia.ph', get = async (u) => { const r = await fetch(base + u, { redirect: 'manual' }); return { status: r.status, type: r.headers.get('content-type') || '', loc: r.headers.get('location'), text: await r.text() }; };
+  // the committed pages are what seo/build.mjs writes from tax.js today: a changed rate cannot leave an old figure in a page
+  const built = require('node:child_process').spawnSync(process.execPath, ['seo/build.mjs', '--check'], { cwd: __dirname, encoding: 'utf8' });
+  assert.equal(built.status, 0, built.stderr + built.stdout);
+  const map = (await get('/sitemap.xml')).text, urls = [...map.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1].replace(SITE, ''));
+  const tools = urls.filter((u) => u.startsWith('/tools/') && u !== '/tools/');
+  assert.ok(tools.length >= 11 && urls.includes('/tools/') && urls.includes('/'));
+  const hub = await get('/tools/');
+  assert.equal(hub.status, 200); assert.match(hub.type, /^text\/html/);
+  const titles = new Set();
+  for (const u of ['/tools/', ...tools]) {
+    const p = await get(u);
+    assert.equal(p.status, 200, u);
+    assert.ok(p.text.includes(`<link rel="canonical" href="${SITE}${u}">`), u);                                          // one address per page
+    const title = /<title>([^<]+)<\/title>/.exec(p.text)[1], desc = /<meta name="description" content="([^"]+)">/.exec(p.text)[1];
+    assert.ok(!titles.has(title), 'title used twice: ' + title); titles.add(title);
+    assert.ok(desc.length >= 110 && desc.length <= 160, u + ' description length ' + desc.length);
+    assert.equal((p.text.match(/<h1>/g) || []).length, 1, u);
+    JSON.parse(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/.exec(p.text)[1]);                              // must stay valid JSON
+    assert.ok(!/undefined|NaN|\[object/.test(p.text.replace(/<script[\s\S]*?<\/script>/g, '')), u);                      // no hole in a computed sentence
+    assert.ok(p.text.includes('href="/">Start free</a>'), u);                                                              // every page leads to the sign-up
+    if (u !== '/tools/') assert.ok(hub.text.includes(`href="${u}"`), 'the list of calculators links to ' + u);
+    for (const m of p.text.matchAll(/(?:href|src)="(\/[^"#]*)/g)) assert.equal((await get(m[1])).status, 200, u + ' links to ' + m[1]); // no dead link, script or stylesheet
+  }
+  assert.ok((await get('/')).text.includes('href="/tools/"'));                                                             // the landing page links to them
+  // the example on the page and the calculator give the same figures as the app's tax engine
+  const Tax = require('./public/tax.js'), K = require('./public/calc.js');
+  const vatPage = (await get('/tools/vat-calculator/')).text;
+  assert.ok(vatPage.includes('data-calc="vatx"') && vatPage.includes('<td class="n">₱10,000.00</td>') && vatPage.includes('<td class="n">₱1,200.00</td>'));
+  assert.equal(K.rowsHtml('vatx', Tax, { amount: '11200', inclusive: true }), vatPage.split('<tbody id="calc-result" aria-live="polite">')[1].split('</tbody>')[0]); // what the browser draws from the form equals what was written into the page
+  assert.ok((await get('/tools/income-tax-calculator/')).text.includes('₱' + K.peso(Tax.individual({ sales: 1200000, method: '8pct' }).taxDue)));
+  assert.ok(K.rowsHtml('pay', Tax, { monthlyBasic: 30000, period: 'monthly' }).includes('₱' + K.peso(Tax.payroll({ monthlyBasic: 30000, period: 'monthly' }).netPay)));
+  for (const id of Object.keys(K.CALCS)) assert.ok(!/NaN|undefined/.test(K.rowsHtml(id, Tax, {})), id);                    // an empty form still computes
+  assert.equal(K.peso(1234567.891), '1,234,567.89'); assert.equal(K.peso(-0.001), '0.00');
+  // a folder has one address, and nothing outside public/ is served
+  const bare = await get('/tools'); assert.equal(bare.status, 301); assert.equal(bare.loc, '/tools/');
+  assert.equal((await get('/tools/vat-calculator')).loc, '/tools/vat-calculator/');
+  assert.equal((await get('/tools/no-such-calculator/')).status, 404);
+  const raw = (p) => new Promise((res, rej) => require('node:http').get({ host: '127.0.0.1', port: server.address().port, path: p }, (r) => { r.resume(); res([r.statusCode, r.headers.location]); }).on('error', rej)); // as typed: fetch would tidy the dots away first
+  for (const p of ['/.env', '/server.js', '/%2e%2e/server.js', '/..%2fserver.js', '/tools/..%2f..%2fserver.js', '/tools/%2e%2e/%2e%2e/server.js', '/.git/config', '/seo/build.mjs', '/..%2f']) {
+    const [status, loc] = await raw(p);
+    assert.ok(status === 403 || status === 404, p + ' answered ' + status); assert.equal(loc, undefined, p);
+  }
+  for (const p of ['//example.com', '//example.com/', '/%5Cexample.com', '//tools']) assert.equal((await raw(p))[1], undefined, p);       // never a redirect to another site
+  }
+  t('free public calculators: every page is complete and linked, figures match the tax engine, folders redirect safely');
   publicServer.close();
 
   console.log(`\nAll ${n} test groups passed.`);

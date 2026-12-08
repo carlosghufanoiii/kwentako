@@ -1,0 +1,55 @@
+/* Public pages under /tools/. Loaded after styles.css; same light look as the landing page. */
+body.pub{--bg:#fbfdfc;--surface:#fff;--surface-2:#f7f9fa;--surface-3:#eef2f1;--ink:#0d1a16;--ink-2:#33443d;--muted:#5d6e67;--line:#e2e7e5;--line-2:#eef1f0;--brand:#0b8a62;--brand-d:#076c4c;--brand-l:#e5f6ef;--brand-ink:#075a40;--on-brand:#fff;
+  color:var(--ink);color-scheme:light;height:auto;min-height:100%;
+  background:radial-gradient(1000px 520px at 88% -8%,#cdf2e3 0,transparent 62%),radial-gradient(760px 420px at -8% 6%,#fff1c9 0,transparent 58%),#fbfdfc;background-repeat:no-repeat}
+.pub .l-top a.brand,.pub .l-foot a.brand{text-decoration:none;color:inherit}
+.pub .l-top nav a.btn{color:var(--on-brand)}
+.pub main{max-width:1080px;margin:0 auto;padding:26px 20px 56px}
+.pub .crumbs{font-size:13px;color:var(--muted);margin-bottom:18px}
+.pub .crumbs a{color:var(--muted)}
+.pub h1{font-size:36px;line-height:1.1;letter-spacing:-.035em;font-weight:800;margin:0 0 12px;max-width:22ch}
+.pub .lead{font-size:17px;color:var(--ink-2);max-width:70ch;margin:0 0 26px}
+.pub .calc-body{grid-template-columns:minmax(0,1.05fr) minmax(0,1fr)}
+.pub .result-card{top:78px}
+.pub .result-card h2{font-size:15px}
+.pub .result td{font-size:14px}
+.pub .result td.n{padding-left:14px}
+.pub .actions{flex-wrap:wrap}
+.pub .fine{font-size:13px;margin:12px 0 0}
+.pub .prose{max-width:780px;font-size:15.5px;line-height:1.7;margin-top:34px}
+.pub .prose h2,.pub .more h2{font-size:24px;letter-spacing:-.025em;margin:38px 0 12px}
+.pub .prose h3{font-size:17px;margin:26px 0 10px}
+.pub .prose p{margin:0 0 14px}
+.pub .prose li{margin:7px 0}
+.pub .prose ul,.pub .prose ol{padding-left:22px;margin:0 0 14px}
+.pub .prose .tw{margin:0 0 16px;font-size:14px;line-height:1.5}
+.pub .prose th{position:static;white-space:normal}
+.pub .prose .faq{font-size:15px}
+.pub .cta{margin:44px 0 0;padding:30px 32px;border-radius:22px;background:linear-gradient(135deg,#06382b,#0b6b4c);color:#fff;display:flex;gap:28px;align-items:center;justify-content:space-between;box-shadow:0 24px 60px rgba(7,40,30,.18)}
+.pub .cta h2{font-size:24px;letter-spacing:-.025em;margin:0 0 8px;color:#fff}
+.pub .cta p{margin:0;color:#cfe9df;max-width:64ch;font-size:15px;line-height:1.6}
+.pub .cta .btn{background:#fff;color:#06382b;border-color:#fff;flex-shrink:0}
+.pub .cta .btn:hover{background:#e5f6ef;border-color:#e5f6ef}
+.pub .tool-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:14px}
+.pub .tool-card{display:block;background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:17px 18px;text-decoration:none;color:var(--ink);box-shadow:var(--shadow);transition:transform .15s,border-color .15s,box-shadow .15s}
+.pub .tool-card:hover{transform:translateY(-2px);border-color:#bfe3d5;box-shadow:0 14px 32px rgba(13,26,22,.1)}
+.pub .tool-card b{display:block;font-size:15px;margin-bottom:5px;color:var(--brand-ink)}
+.pub .tool-card span{color:var(--muted);font-size:13.5px}
+.pub .more p{margin:16px 0 0;font-weight:600}
+.pub .l-foot{background:#fff}
+@media (max-width:900px){
+  .pub .l-top nav a.btn{display:inline-flex}
+  .pub main{padding:18px 16px 40px}
+  .pub h1{font-size:28px}
+  .pub .lead{font-size:16px}
+  .pub .calc-body{grid-template-columns:minmax(0,1fr)}
+  .pub .result-card{position:static}
+  .pub .cta{flex-direction:column;align-items:flex-start;padding:24px 22px}
+  .pub .prose .tw{font-size:13px}
+  .pub .prose th,.pub .prose td{padding:9px 10px}
+}
+@media print{
+  .pub .l-top,.pub .l-foot,.pub .cta,.pub .more,.pub .crumbs,.pub .fine{display:none!important}
+  .pub{background:#fff}
+  .pub .calc-body{display:block}
+}

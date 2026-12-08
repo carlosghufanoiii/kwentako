@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Corporate Income Tax Calculator Philippines: RCIT and MCIT | KwentaKo</title>
+<meta name="description" content="Free corporate income tax calculator for the Philippines under the CREATE Act: 25% or 20% regular rate, the 2% MCIT, tax credits and the tax still payable.">
+<link rel="canonical" href="https://kwentako.magia.ph/tools/corporate-income-tax-calculator/">
+<meta name="theme-color" content="#064a38">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="KwentaKo">
+<meta property="og:locale" content="en_PH">
+<meta property="og:url" content="https://kwentako.magia.ph/tools/corporate-income-tax-calculator/">
+<meta property="og:title" content="Corporate Income Tax Calculator Philippines: RCIT and MCIT">
+<meta property="og:description" content="Free corporate income tax calculator for the Philippines under the CREATE Act: 25% or 20% regular rate, the 2% MCIT, tax credits and the tax still payable.">
+<meta property="og:image" content="https://kwentako.magia.ph/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebApplication","@id":"https://kwentako.magia.ph/tools/corporate-income-tax-calculator/#calculator","name":"Corporate income tax calculator (RCIT and MCIT)","url":"https://kwentako.magia.ph/tools/corporate-income-tax-calculator/","description":"Free corporate income tax calculator for the Philippines under the CREATE Act: 25% or 20% regular rate, the 2% MCIT, tax credits and the tax still payable.","applicationCategory":"FinanceApplication","operatingSystem":"Web browser","inLanguage":"en-PH","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"PHP"},"isPartOf":{"@id":"https://kwentako.magia.ph/#site"},"publisher":{"@id":"https://kwentako.magia.ph/#org"},"dateModified":"2026-12-08"},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"KwentaKo","item":"https://kwentako.magia.ph/"},{"@type":"ListItem","position":2,"name":"Free calculators","item":"https://kwentako.magia.ph/tools/"},{"@type":"ListItem","position":3,"name":"Income tax: corporations","item":"https://kwentako.magia.ph/tools/corporate-income-tax-calculator/"}]},{"@type":"FAQPage","mainEntity":[{"@type":"Question","name":"When does the 20% corporate tax rate apply?","acceptedAnswer":{"@type":"Answer","text":"When the corporation's net taxable income is not over ₱5,000,000 and its total assets are not over ₱100,000,000, not counting the land on which its office, plant and equipment stand. Both conditions must be met; otherwise the rate is 25%."}},{"@type":"Question","name":"What is the MCIT and when does it start?","acceptedAnswer":{"@type":"Answer","text":"The minimum corporate income tax is 2% of gross income. It is compared with the regular tax starting on the fourth taxable year after the year the corporation began operating, and the higher amount is paid."}},{"@type":"Question","name":"What happens to MCIT paid in excess of the regular tax?","acceptedAnswer":{"@type":"Answer","text":"The excess of MCIT over the regular income tax can be carried forward and credited against the regular income tax for the next three taxable years. Enter it in \"Excess MCIT from prior years\"."}},{"@type":"Question","name":"Which BIR forms are used and when are they due?","acceptedAnswer":{"@type":"Answer","text":"The quarterly return is BIR Form 1702Q, due within 60 days after the end of each of the first three quarters. The annual return (Form 1702-RT for corporations under the regular rate) is due on the 15th day of the fourth month after the end of the taxable year, which is April 15 for calendar-year corporations."}}]}]}</script>
+<link rel="icon" type="image/svg+xml" href="/logo.svg">
+<link rel="stylesheet" href="/styles.css?v=d0bd0bb3">
+<link rel="stylesheet" href="/pages.css?v=a9690260">
+</head>
+<body class="pub">
+<header class="l-top"><a class="brand" href="/"><img src="/logo.svg" alt=""><span>Kwenta<b>Ko</b></span></a><nav><a href="/tools/">Free calculators</a><a href="/#features">Features</a><a href="/#pricing">Pricing</a><a class="btn small" href="/">Start free</a></nav></header>
+<main>
+<nav class="crumbs" aria-label="Breadcrumb"><a href="/">KwentaKo</a> › <a href="/tools/">Free calculators</a> › <span>Income tax: corporations</span></nav>
+<h1>Corporate income tax calculator (RCIT and MCIT)</h1>
+<p class="lead">Compute the income tax of a Philippine corporation or partnership: the regular corporate income tax at 25% or 20%, the 2% minimum corporate income tax, and what is still payable after credits.</p>
+<section class="calc-body" aria-label="Calculator">
+<form class="card" data-calc="corp"><div class="grid"><label>Gross sales / revenue<input name="sales" type="number" step="any" inputmode="decimal" placeholder="0" value="12000000"></label><label>Cost of sales / services<input name="cogs" type="number" step="any" inputmode="decimal" placeholder="0" value="7000000"></label><label>Allowable deductions<input name="expenses" type="number" step="any" inputmode="decimal" placeholder="0" value="3500000"></label><label>Other taxable income<input name="otherIncome" type="number" step="any" inputmode="decimal" placeholder="0" value=""></label><label>Total assets, excluding land<input name="totalAssets" type="number" step="any" inputmode="decimal" placeholder="0" value="20000000"></label><label>Deduction method<select name="method"><option value="itemized">Itemized</option><option value="osd">OSD (40% of gross income)</option></select></label><label class="check full"><input type="checkbox" name="applyMcit" checked> Subject to MCIT (4th year of operations onward)</label><label>Excess MCIT from prior years<input name="excessMcit" type="number" step="any" inputmode="decimal" placeholder="0" value=""></label><label>Creditable tax withheld (2307)<input name="cwt" type="number" step="any" inputmode="decimal" placeholder="0" value=""></label><label>Tax paid in previous quarters<input name="paid" type="number" step="any" inputmode="decimal" placeholder="0" value=""></label></div>
+<div class="actions noprint"><button type="button" class="btn ghost small" data-clear>Clear the amounts</button></div></form>
+<div class="card result-card"><h2>Result</h2><table class="result"><tbody id="calc-result" aria-live="polite"><tr><td>Gross income</td><td class="n">₱5,000,000.00</td></tr><tr><td>Less: deductions</td><td class="n">₱3,500,000.00</td></tr><tr class="b"><td>Net taxable income</td><td class="n">₱1,500,000.00</td></tr><tr><td>RCIT at 20%</td><td class="n">₱300,000.00</td></tr><tr><td>MCIT at 2%</td><td class="n">₱100,000.00</td></tr><tr class="b"><td>Income tax due (RCIT)</td><td class="n">₱300,000.00</td></tr><tr><td>Less: tax credits and payments</td><td class="n">₱0.00</td></tr><tr class="b"><td>Income tax payable</td><td class="n">₱300,000.00</td></tr></tbody></table>
+<div class="actions noprint"><button type="button" class="btn ghost small" data-copy>Copy link</button><a class="btn ghost small" href="https://www.facebook.com/sharer/sharer.php?u=https%3A%2F%2Fkwentako.magia.ph%2Ftools%2Fcorporate-income-tax-calculator%2F" target="_blank" rel="noopener">Share on Facebook</a><button type="button" class="btn ghost small" data-print>Print</button></div></div>
+</section>
+<p class="muted fine">The amounts shown at first are an example. Type your own figures and the result updates as you type. Nothing you enter leaves your browser.</p>
+<article class="prose">
+<h2>How corporate income tax is computed</h2>
+<ol>
+<li><b>Gross income</b> is gross sales or revenue, less cost of sales or services, plus other taxable income.</li>
+<li><b>Net taxable income</b> is gross income less allowable deductions. A corporation may instead claim the OSD, which is 40% of gross income.</li>
+<li>The <b>regular corporate income tax (RCIT)</b> is 25% of net taxable income. The rate is 20% when net taxable income is not over ₱5,000,000 and total assets, excluding the land where the business stands, are not over ₱100,000,000.</li>
+<li>The <b>minimum corporate income tax (MCIT)</b> is 2% of gross income. It applies from the fourth taxable year after the year the business started.</li>
+<li>The income tax due is the higher of the RCIT and the MCIT. Creditable tax withheld, quarterly payments and excess MCIT from earlier years are then deducted.</li>
+</ol>
+<h3>Worked example</h3>
+<p>A corporation in its fifth year has revenue of ₱12,000,000, cost of sales of ₱7,000,000, deductions of ₱3,500,000 and total assets of ₱20,000,000.</p>
+<ul>
+<li>Gross income: ₱12,000,000 less ₱7,000,000 is ₱5,000,000.</li>
+<li>Net taxable income: ₱5,000,000 less ₱3,500,000 is ₱1,500,000.</li>
+<li>RCIT at 20%: ₱300,000. MCIT at 2% of gross income: ₱100,000.</li>
+<li>Income tax due is the higher of the two: <b>₱300,000</b> (RCIT).</li>
+</ul>
+<h2>Common questions</h2>
+<details class="faq"><summary>When does the 20% corporate tax rate apply?</summary><div class="faq-a">When the corporation's net taxable income is not over ₱5,000,000 and its total assets are not over ₱100,000,000, not counting the land on which its office, plant and equipment stand. Both conditions must be met; otherwise the rate is 25%.</div></details>
+<details class="faq"><summary>What is the MCIT and when does it start?</summary><div class="faq-a">The minimum corporate income tax is 2% of gross income. It is compared with the regular tax starting on the fourth taxable year after the year the corporation began operating, and the higher amount is paid.</div></details>
+<details class="faq"><summary>What happens to MCIT paid in excess of the regular tax?</summary><div class="faq-a">The excess of MCIT over the regular income tax can be carried forward and credited against the regular income tax for the next three taxable years. Enter it in "Excess MCIT from prior years".</div></details>
+<details class="faq"><summary>Which BIR forms are used and when are they due?</summary><div class="faq-a">The quarterly return is BIR Form 1702Q, due within 60 days after the end of each of the first three quarters. The annual return (Form 1702-RT for corporations under the regular rate) is due on the 15th day of the fourth month after the end of the taxable year, which is April 15 for calendar-year corporations.</div></details>
+</article>
+<section class="cta">
+<div><h2>Stop retyping these figures for every client.</h2>
+<p>KwentaKo is accounting software for Filipino accountants and bookkeepers. Record each client's sales and purchases once, and the VAT, percentage tax, withholding and income tax worksheets are computed from the books, with financial statements and a deadline tracker. Free for up to 3 clients.</p></div>
+<a class="btn big" href="/">Start free</a>
+</section>
+<section class="more"><h2>Related calculators</h2><div class="tool-grid"><a class="tool-card" href="/tools/vat-payable-calculator/"><b>VAT payable (2550Q)</b><span>Output VAT less input VAT for the quarter, with carry-over.</span></a><a class="tool-card" href="/tools/expanded-withholding-tax-calculator/"><b>Expanded withholding tax (EWT)</b><span>Tax to withhold by ATC, and the net amount payable to the supplier.</span></a><a class="tool-card" href="/tools/bir-penalty-calculator/"><b>BIR penalties for late filing</b><span>Surcharge and interest on a late return, with the EOPT rates for small taxpayers.</span></a></div><p><a href="/tools/">See all free calculators</a></p></section>
+</main>
+<footer class="l-foot"><a class="brand" href="/" style="font-size:15px"><img src="/logo.svg" alt="" style="width:22px;height:22px;border-radius:6px"><span>Kwenta<b>Ko</b></span></a><span>Computed from rates published by the BIR, SSS, PhilHealth and Pag-IBIG. A calculator is not tax advice: always review figures against the latest issuances before filing.</span><span><a href="/tools/">Free calculators</a> · <a href="/terms.html">Terms</a> · <a href="/privacy.html">Privacy</a></span></footer>
+<script src="/tax.js?v=3594b71a"></script>
+<script src="/calc.js?v=4c95f7b6"></script>
+</body>
+</html>

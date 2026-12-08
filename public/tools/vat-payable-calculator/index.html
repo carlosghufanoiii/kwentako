@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VAT Payable Calculator (BIR Form 2550Q): Output Less Input VAT | KwentaKo</title>
+<meta name="description" content="Free quarterly VAT calculator for BIR Form 2550Q. Enter sales and purchases net of VAT to get output VAT, input VAT, VAT payable or the excess to carry over.">
+<link rel="canonical" href="https://kwentako.magia.ph/tools/vat-payable-calculator/">
+<meta name="theme-color" content="#064a38">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="KwentaKo">
+<meta property="og:locale" content="en_PH">
+<meta property="og:url" content="https://kwentako.magia.ph/tools/vat-payable-calculator/">
+<meta property="og:title" content="VAT Payable Calculator (BIR Form 2550Q): Output Less Input VAT">
+<meta property="og:description" content="Free quarterly VAT calculator for BIR Form 2550Q. Enter sales and purchases net of VAT to get output VAT, input VAT, VAT payable or the excess to carry over.">
+<meta property="og:image" content="https://kwentako.magia.ph/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebApplication","@id":"https://kwentako.magia.ph/tools/vat-payable-calculator/#calculator","name":"VAT payable calculator for BIR Form 2550Q","url":"https://kwentako.magia.ph/tools/vat-payable-calculator/","description":"Free quarterly VAT calculator for BIR Form 2550Q. Enter sales and purchases net of VAT to get output VAT, input VAT, VAT payable or the excess to carry over.","applicationCategory":"FinanceApplication","operatingSystem":"Web browser","inLanguage":"en-PH","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"PHP"},"isPartOf":{"@id":"https://kwentako.magia.ph/#site"},"publisher":{"@id":"https://kwentako.magia.ph/#org"},"dateModified":"2026-12-08"},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"KwentaKo","item":"https://kwentako.magia.ph/"},{"@type":"ListItem","position":2,"name":"Free calculators","item":"https://kwentako.magia.ph/tools/"},{"@type":"ListItem","position":3,"name":"VAT payable (2550Q)","item":"https://kwentako.magia.ph/tools/vat-payable-calculator/"}]},{"@type":"FAQPage","mainEntity":[{"@type":"Question","name":"When is BIR Form 2550Q due?","acceptedAnswer":{"@type":"Answer","text":"Within 25 days after the close of each taxable quarter. For calendar quarters that is April 25, July 25, October 25 and January 25."}},{"@type":"Question","name":"Is the monthly VAT return (2550M) still filed?","acceptedAnswer":{"@type":"Answer","text":"No. Since 2023, VAT taxpayers file only the quarterly return, Form 2550Q."}},{"@type":"Question","name":"What is the difference between zero-rated and exempt sales?","acceptedAnswer":{"@type":"Answer","text":"A zero-rated sale is taxed at 0%, and the input VAT related to it can still be credited or refunded. An exempt sale has no output VAT at all, and the input VAT related to it cannot be credited."}},{"@type":"Question","name":"What if my input VAT is more than my output VAT?","acceptedAnswer":{"@type":"Answer","text":"No VAT is payable for the quarter. The excess input VAT is carried over and used against output VAT in the following quarters. The calculator shows it as \"Excess input VAT to carry over\"."}},{"@type":"Question","name":"My amounts include VAT. How do I get the net amounts?","acceptedAnswer":{"@type":"Answer","text":"Divide each VAT-inclusive amount by 1.12, or use the VAT inclusive / exclusive calculator."}}]}]}</script>
+<link rel="icon" type="image/svg+xml" href="/logo.svg">
+<link rel="stylesheet" href="/styles.css?v=d0bd0bb3">
+<link rel="stylesheet" href="/pages.css?v=a9690260">
+</head>
+<body class="pub">
+<header class="l-top"><a class="brand" href="/"><img src="/logo.svg" alt=""><span>Kwenta<b>Ko</b></span></a><nav><a href="/tools/">Free calculators</a><a href="/#features">Features</a><a href="/#pricing">Pricing</a><a class="btn small" href="/">Start free</a></nav></header>
+<main>
+<nav class="crumbs" aria-label="Breadcrumb"><a href="/">KwentaKo</a> › <a href="/tools/">Free calculators</a> › <span>VAT payable (2550Q)</span></nav>
+<h1>VAT payable calculator for BIR Form 2550Q</h1>
+<p class="lead">Enter the quarter&#39;s sales and purchases, net of VAT. The calculator works out the output VAT, the input VAT you can credit, and the VAT payable or the excess input VAT to carry over.</p>
+<section class="calc-body" aria-label="Calculator">
+<form class="card" data-calc="vat"><div class="grid"><label>VATable sales (net of VAT)<input name="vatableSales" type="number" step="any" inputmode="decimal" placeholder="0" value="1000000"></label><label>Zero-rated sales<input name="zeroRated" type="number" step="any" inputmode="decimal" placeholder="0" value=""></label><label>Exempt sales<input name="exempt" type="number" step="any" inputmode="decimal" placeholder="0" value=""></label><label>Purchases with input VAT (net of VAT)<input name="vatablePurchases" type="number" step="any" inputmode="decimal" placeholder="0" value="600000"></label><label>Other allowable input VAT<input name="otherInputVat" type="number" step="any" inputmode="decimal" placeholder="0" value=""></label><label>Excess input VAT from previous quarter<input name="carryOver" type="number" step="any" inputmode="decimal" placeholder="0" value=""></label><label>VAT withheld / other credits<input name="vatWithheld" type="number" step="any" inputmode="decimal" placeholder="0" value=""></label></div>
+<div class="actions noprint"><button type="button" class="btn ghost small" data-clear>Clear the amounts</button></div></form>
+<div class="card result-card"><h2>Result</h2><table class="result"><tbody id="calc-result" aria-live="polite"><tr><td>Total sales</td><td class="n">₱1,000,000.00</td></tr><tr><td>Output VAT (12%)</td><td class="n">₱120,000.00</td></tr><tr><td>Input VAT for the quarter</td><td class="n">₱72,000.00</td></tr><tr><td>Total available input VAT</td><td class="n">₱72,000.00</td></tr><tr class="b"><td>VAT payable</td><td class="n">₱48,000.00</td></tr><tr><td>Excess input VAT to carry over</td><td class="n">₱0.00</td></tr></tbody></table>
+<div class="actions noprint"><button type="button" class="btn ghost small" data-copy>Copy link</button><a class="btn ghost small" href="https://www.facebook.com/sharer/sharer.php?u=https%3A%2F%2Fkwentako.magia.ph%2Ftools%2Fvat-payable-calculator%2F" target="_blank" rel="noopener">Share on Facebook</a><button type="button" class="btn ghost small" data-print>Print</button></div></div>
+</section>
+<p class="muted fine">The amounts shown at first are an example. Type your own figures and the result updates as you type. Nothing you enter leaves your browser.</p>
+<article class="prose">
+<h2>How VAT payable is computed</h2>
+<ol>
+<li><b>Output VAT</b> is 12% of VATable sales for the quarter. Zero-rated and exempt sales carry no output VAT but are still reported.</li>
+<li><b>Input VAT</b> is the 12% VAT on purchases from VAT-registered suppliers, plus any other allowable input VAT and the excess input VAT carried over from the previous quarter.</li>
+<li><b>VAT payable</b> is output VAT less total input VAT, less any VAT withheld by government customers and other credits.</li>
+<li>If input VAT is larger than output VAT, nothing is payable and the <b>excess input VAT</b> is carried over to the next quarter.</li>
+</ol>
+<h3>Worked example</h3>
+<p>For the quarter, a business has VATable sales of ₱1,000,000 and purchases with input VAT of ₱600,000, both net of VAT.</p>
+<ul>
+<li>Output VAT: 12% of ₱1,000,000 is ₱120,000.</li>
+<li>Input VAT: 12% of ₱600,000 is ₱72,000.</li>
+<li>VAT payable: ₱120,000 less ₱72,000 is <b>₱48,000</b>.</li>
+</ul>
+<h2>Common questions</h2>
+<details class="faq"><summary>When is BIR Form 2550Q due?</summary><div class="faq-a">Within 25 days after the close of each taxable quarter. For calendar quarters that is April 25, July 25, October 25 and January 25.</div></details>
+<details class="faq"><summary>Is the monthly VAT return (2550M) still filed?</summary><div class="faq-a">No. Since 2023, VAT taxpayers file only the quarterly return, Form 2550Q.</div></details>
+<details class="faq"><summary>What is the difference between zero-rated and exempt sales?</summary><div class="faq-a">A zero-rated sale is taxed at 0%, and the input VAT related to it can still be credited or refunded. An exempt sale has no output VAT at all, and the input VAT related to it cannot be credited.</div></details>
+<details class="faq"><summary>What if my input VAT is more than my output VAT?</summary><div class="faq-a">No VAT is payable for the quarter. The excess input VAT is carried over and used against output VAT in the following quarters. The calculator shows it as "Excess input VAT to carry over".</div></details>
+<details class="faq"><summary>My amounts include VAT. How do I get the net amounts?</summary><div class="faq-a">Divide each VAT-inclusive amount by 1.12, or use the <a href="/tools/vat-calculator/">VAT inclusive / exclusive calculator</a>.</div></details>
+</article>
+<section class="cta">
+<div><h2>Stop retyping these figures for every client.</h2>
+<p>KwentaKo is accounting software for Filipino accountants and bookkeepers. Record each client's sales and purchases once, and the VAT, percentage tax, withholding and income tax worksheets are computed from the books, with financial statements and a deadline tracker. Free for up to 3 clients.</p></div>
+<a class="btn big" href="/">Start free</a>
+</section>
+<section class="more"><h2>Related calculators</h2><div class="tool-grid"><a class="tool-card" href="/tools/vat-calculator/"><b>VAT inclusive / exclusive (12%)</b><span>Split any amount into net, 12% VAT and gross.</span></a><a class="tool-card" href="/tools/percentage-tax-calculator/"><b>Percentage tax (2551Q)</b><span>3% of quarterly gross sales or receipts for non-VAT taxpayers.</span></a><a class="tool-card" href="/tools/bir-penalty-calculator/"><b>BIR penalties for late filing</b><span>Surcharge and interest on a late return, with the EOPT rates for small taxpayers.</span></a></div><p><a href="/tools/">See all free calculators</a></p></section>
+</main>
+<footer class="l-foot"><a class="brand" href="/" style="font-size:15px"><img src="/logo.svg" alt="" style="width:22px;height:22px;border-radius:6px"><span>Kwenta<b>Ko</b></span></a><span>Computed from rates published by the BIR, SSS, PhilHealth and Pag-IBIG. A calculator is not tax advice: always review figures against the latest issuances before filing.</span><span><a href="/tools/">Free calculators</a> · <a href="/terms.html">Terms</a> · <a href="/privacy.html">Privacy</a></span></footer>
+<script src="/tax.js?v=3594b71a"></script>
+<script src="/calc.js?v=4c95f7b6"></script>
+</body>
+</html>

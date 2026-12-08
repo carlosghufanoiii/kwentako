@@ -456,11 +456,14 @@ const { pipeline } = require('node:stream');
 function serveStatic(req, res, pathname) {
   let rel;
   try { rel = decodeURIComponent(pathname); } catch { res.writeHead(400, { 'Content-Type': 'text/plain' }); return res.end('Bad request'); }
-  if (rel === '/') rel = '/index.html';
+  const dir = rel; // as asked for, before index.html is added
+  if (rel.endsWith('/')) rel += 'index.html'; // "/" and a folder of public pages such as /tools/ serve their index.html
   if (rel.includes('\0')) { res.writeHead(400, { 'Content-Type': 'text/plain' }); return res.end('Bad request'); }
   const file = path.normalize(path.join(PUBLIC, rel));
   if (!file.startsWith(PUBLIC + path.sep)) { res.writeHead(403); return res.end(); }
   fs.stat(file, (err, st) => {
+    // /tools goes to /tools/, so the page has one address. Only plain folder names: nothing a visitor types can become another site's address.
+    if (!err && st.isDirectory() && /^(\/[a-z0-9-]+)+$/.test(dir)) { res.writeHead(301, { Location: dir + '/', 'Cache-Control': 'no-cache' }); return res.end(); }
     if (err || !st.isFile()) { res.writeHead(404, { 'Content-Type': 'text/plain' }); return res.end('Not found'); }
     const head = { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff', 'Accept-Ranges': 'bytes' };
     const m = /^bytes=([0-9]*)-([0-9]*)$/.exec(req.headers.range || '');

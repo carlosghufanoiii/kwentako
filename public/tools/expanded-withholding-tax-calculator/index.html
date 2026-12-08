@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Expanded Withholding Tax (EWT) Calculator with ATC Rates | KwentaKo</title>
+<meta name="description" content="Free EWT calculator for the Philippines. Pick the ATC, enter the invoice amount and get the tax to withhold, the VAT and the net amount to pay the supplier.">
+<link rel="canonical" href="https://kwentako.magia.ph/tools/expanded-withholding-tax-calculator/">
+<meta name="theme-color" content="#064a38">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="KwentaKo">
+<meta property="og:locale" content="en_PH">
+<meta property="og:url" content="https://kwentako.magia.ph/tools/expanded-withholding-tax-calculator/">
+<meta property="og:title" content="Expanded Withholding Tax (EWT) Calculator with ATC Rates">
+<meta property="og:description" content="Free EWT calculator for the Philippines. Pick the ATC, enter the invoice amount and get the tax to withhold, the VAT and the net amount to pay the supplier.">
+<meta property="og:image" content="https://kwentako.magia.ph/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebApplication","@id":"https://kwentako.magia.ph/tools/expanded-withholding-tax-calculator/#calculator","name":"Expanded withholding tax (EWT) calculator","url":"https://kwentako.magia.ph/tools/expanded-withholding-tax-calculator/","description":"Free EWT calculator for the Philippines. Pick the ATC, enter the invoice amount and get the tax to withhold, the VAT and the net amount to pay the supplier.","applicationCategory":"FinanceApplication","operatingSystem":"Web browser","inLanguage":"en-PH","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"PHP"},"isPartOf":{"@id":"https://kwentako.magia.ph/#site"},"publisher":{"@id":"https://kwentako.magia.ph/#org"},"dateModified":"2026-12-08"},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"KwentaKo","item":"https://kwentako.magia.ph/"},{"@type":"ListItem","position":2,"name":"Free calculators","item":"https://kwentako.magia.ph/tools/"},{"@type":"ListItem","position":3,"name":"Expanded withholding tax (EWT)","item":"https://kwentako.magia.ph/tools/expanded-withholding-tax-calculator/"}]},{"@type":"FAQPage","mainEntity":[{"@type":"Question","name":"Is EWT computed on the amount with VAT or without?","acceptedAnswer":{"@type":"Answer","text":"Without. The expanded withholding tax is computed on the amount net of VAT. The VAT itself is still paid to the supplier in full."}},{"@type":"Question","name":"What is BIR Form 2307?","acceptedAnswer":{"@type":"Answer","text":"It is the Certificate of Creditable Tax Withheld at Source. The payor gives it to the supplier to show how much tax was withheld. The supplier deducts that amount from their own income tax."}},{"@type":"Question","name":"When is the tax withheld remitted to the BIR?","acceptedAnswer":{"@type":"Answer","text":"For the first two months of each quarter, on BIR Form 0619-E, due on the 10th day of the following month (the 15th for eFPS filers). For the quarter, on Form 1601-EQ with the Quarterly Alphalist of Payees, due on the last day of the month after the quarter ends."}},{"@type":"Question","name":"What is a top withholding agent?","acceptedAnswer":{"@type":"Answer","text":"A taxpayer the BIR has named as a top withholding agent must withhold 1% on its purchases of goods and 2% on its purchases of services from regular suppliers, even when no other EWT rate applies to the payment."}}]}]}</script>
+<link rel="icon" type="image/svg+xml" href="/logo.svg">
+<link rel="stylesheet" href="/styles.css?v=d0bd0bb3">
+<link rel="stylesheet" href="/pages.css?v=a9690260">
+</head>
+<body class="pub">
+<header class="l-top"><a class="brand" href="/"><img src="/logo.svg" alt=""><span>Kwenta<b>Ko</b></span></a><nav><a href="/tools/">Free calculators</a><a href="/#features">Features</a><a href="/#pricing">Pricing</a><a class="btn small" href="/">Start free</a></nav></header>
+<main>
+<nav class="crumbs" aria-label="Breadcrumb"><a href="/">KwentaKo</a> › <a href="/tools/">Free calculators</a> › <span>Expanded withholding tax (EWT)</span></nav>
+<h1>Expanded withholding tax (EWT) calculator</h1>
+<p class="lead">Pick the nature of the payment, enter the invoice amount and say whether it includes VAT. The calculator gives the tax to withhold and the net amount to pay the supplier.</p>
+<section class="calc-body" aria-label="Calculator">
+<form class="card" data-calc="ewt"><div class="grid"><label class="full">Invoice amount<input name="amount" type="number" step="any" inputmode="decimal" placeholder="0" value="112000"></label><label class="check full"><input type="checkbox" name="inclusive" checked> Amount includes 12% VAT</label><label class="full">Nature of payment (ATC)<select name="atc"><option value="WI010">WI010 · 5% · Professional fees - individual (gross income P3M and below)</option><option value="WI011">WI011 · 10% · Professional fees - individual (above P3M or VAT-registered)</option><option value="WC010">WC010 · 10% · Professional fees - corporation (gross income P720K and below)</option><option value="WC011">WC011 · 15% · Professional fees - corporation (above P720K)</option><option value="WI100">WI100 · 5% · Rentals - individual lessor</option><option value="WC100">WC100 · 5% · Rentals - corporate lessor</option><option value="WI120">WI120 · 2% · Contractors / subcontractors - individual</option><option value="WC120" selected>WC120 · 2% · Contractors / subcontractors - corporation</option><option value="WI139">WI139 · 5% · Commissions - individual (P3M and below)</option><option value="WI140">WI140 · 10% · Commissions - individual (above P3M)</option><option value="WI158">WI158 · 1% · Top withholding agent - purchase of goods (individual supplier)</option><option value="WC158">WC158 · 1% · Top withholding agent - purchase of goods (corporate supplier)</option><option value="WI160">WI160 · 2% · Top withholding agent - purchase of services (individual supplier)</option><option value="WC160">WC160 · 2% · Top withholding agent - purchase of services (corporate supplier)</option></select></label></div>
+<div class="actions noprint"><button type="button" class="btn ghost small" data-clear>Clear the amounts</button></div></form>
+<div class="card result-card"><h2>Result</h2><table class="result"><tbody id="calc-result" aria-live="polite"><tr><td>Tax base (net of VAT)</td><td class="n">₱100,000.00</td></tr><tr><td>VAT</td><td class="n">₱12,000.00</td></tr><tr class="b"><td>Tax to withhold (2%)</td><td class="n">₱2,000.00</td></tr><tr class="b"><td>Net amount payable to supplier</td><td class="n">₱110,000.00</td></tr></tbody></table>
+<div class="actions noprint"><button type="button" class="btn ghost small" data-copy>Copy link</button><a class="btn ghost small" href="https://www.facebook.com/sharer/sharer.php?u=https%3A%2F%2Fkwentako.magia.ph%2Ftools%2Fexpanded-withholding-tax-calculator%2F" target="_blank" rel="noopener">Share on Facebook</a><button type="button" class="btn ghost small" data-print>Print</button></div></div>
+</section>
+<p class="muted fine">The amounts shown at first are an example. Type your own figures and the result updates as you type. Nothing you enter leaves your browser.</p>
+<article class="prose">
+<h2>How expanded withholding tax is computed</h2>
+<ol>
+<li>Find the <b>tax base</b>: the amount of the invoice <b>net of VAT</b>. If the supplier is VAT-registered, divide the VAT-inclusive amount by 1.12.</li>
+<li>Multiply the tax base by the <b>EWT rate</b> for the nature of the payment (its ATC).</li>
+<li>Pay the supplier the invoice amount less the tax withheld, and give them BIR Form 2307 for it.</li>
+</ol>
+<h3>Common EWT rates and ATCs</h3>
+<div class="tw"><table><thead><tr><th>ATC</th><th>Nature of payment</th><th class="n">Rate</th></tr></thead><tbody><tr><td>WI010</td><td>Professional fees - individual (gross income ₱3M and below)</td><td class="n">5%</td></tr><tr><td>WI011</td><td>Professional fees - individual (above ₱3M or VAT-registered)</td><td class="n">10%</td></tr><tr><td>WC010</td><td>Professional fees - corporation (gross income ₱720K and below)</td><td class="n">10%</td></tr><tr><td>WC011</td><td>Professional fees - corporation (above ₱720K)</td><td class="n">15%</td></tr><tr><td>WI100</td><td>Rentals - individual lessor</td><td class="n">5%</td></tr><tr><td>WC100</td><td>Rentals - corporate lessor</td><td class="n">5%</td></tr><tr><td>WI120</td><td>Contractors / subcontractors - individual</td><td class="n">2%</td></tr><tr><td>WC120</td><td>Contractors / subcontractors - corporation</td><td class="n">2%</td></tr><tr><td>WI139</td><td>Commissions - individual (₱3M and below)</td><td class="n">5%</td></tr><tr><td>WI140</td><td>Commissions - individual (above ₱3M)</td><td class="n">10%</td></tr><tr><td>WI158</td><td>Top withholding agent - purchase of goods (individual supplier)</td><td class="n">1%</td></tr><tr><td>WC158</td><td>Top withholding agent - purchase of goods (corporate supplier)</td><td class="n">1%</td></tr><tr><td>WI160</td><td>Top withholding agent - purchase of services (individual supplier)</td><td class="n">2%</td></tr><tr><td>WC160</td><td>Top withholding agent - purchase of services (corporate supplier)</td><td class="n">2%</td></tr></tbody></table></div>
+<h3>Worked example</h3>
+<p>A corporate contractor bills ₱112,000, VAT included (WC120, 2%).</p>
+<ul>
+<li>Tax base: ₱112,000 ÷ 1.12 = ₱100,000. The VAT is ₱12,000.</li>
+<li>Tax to withhold: 2% of ₱100,000 is <b>₱2,000</b>.</li>
+<li>Pay the supplier ₱112,000 less ₱2,000 = <b>₱110,000</b>.</li>
+</ul>
+<h2>Common questions</h2>
+<details class="faq"><summary>Is EWT computed on the amount with VAT or without?</summary><div class="faq-a">Without. The expanded withholding tax is computed on the amount net of VAT. The VAT itself is still paid to the supplier in full.</div></details>
+<details class="faq"><summary>What is BIR Form 2307?</summary><div class="faq-a">It is the Certificate of Creditable Tax Withheld at Source. The payor gives it to the supplier to show how much tax was withheld. The supplier deducts that amount from their own income tax.</div></details>
+<details class="faq"><summary>When is the tax withheld remitted to the BIR?</summary><div class="faq-a">For the first two months of each quarter, on BIR Form 0619-E, due on the 10th day of the following month (the 15th for eFPS filers). For the quarter, on Form 1601-EQ with the Quarterly Alphalist of Payees, due on the last day of the month after the quarter ends.</div></details>
+<details class="faq"><summary>What is a top withholding agent?</summary><div class="faq-a">A taxpayer the BIR has named as a top withholding agent must withhold 1% on its purchases of goods and 2% on its purchases of services from regular suppliers, even when no other EWT rate applies to the payment.</div></details>
+</article>
+<section class="cta">
+<div><h2>Stop retyping these figures for every client.</h2>
+<p>KwentaKo is accounting software for Filipino accountants and bookkeepers. Record each client's sales and purchases once, and the VAT, percentage tax, withholding and income tax worksheets are computed from the books, with financial statements and a deadline tracker. Free for up to 3 clients.</p></div>
+<a class="btn big" href="/">Start free</a>
+</section>
+<section class="more"><h2>Related calculators</h2><div class="tool-grid"><a class="tool-card" href="/tools/vat-calculator/"><b>VAT inclusive / exclusive (12%)</b><span>Split any amount into net, 12% VAT and gross.</span></a><a class="tool-card" href="/tools/income-tax-calculator/"><b>Income tax: self-employed and professionals</b><span>Compare the 8% option, itemized deductions and the 40% OSD side by side.</span></a><a class="tool-card" href="/tools/bir-penalty-calculator/"><b>BIR penalties for late filing</b><span>Surcharge and interest on a late return, with the EOPT rates for small taxpayers.</span></a></div><p><a href="/tools/">See all free calculators</a></p></section>
+</main>
+<footer class="l-foot"><a class="brand" href="/" style="font-size:15px"><img src="/logo.svg" alt="" style="width:22px;height:22px;border-radius:6px"><span>Kwenta<b>Ko</b></span></a><span>Computed from rates published by the BIR, SSS, PhilHealth and Pag-IBIG. A calculator is not tax advice: always review figures against the latest issuances before filing.</span><span><a href="/tools/">Free calculators</a> · <a href="/terms.html">Terms</a> · <a href="/privacy.html">Privacy</a></span></footer>
+<script src="/tax.js?v=3594b71a"></script>
+<script src="/calc.js?v=4c95f7b6"></script>
+</body>
+</html>
