@@ -116,3 +116,33 @@ ADS.push(
     ],
   },
 );
+
+// ---------- The one full ad (2026-12-08): every feature in one voiced reel ----------
+ADS.push({
+  id: 'kwentako-full', title: 'KwentaKo — lahat sa iisang video (may boses)', w: 1080, h: 1920, bpm: 108, music: 0.42,
+  scenes: [
+    { kind: 'hook', vo: 'Accountant ka ba o bookkeeper na maraming client? Ilang Excel file pa ang bubuksan mo ngayong deadline?', cap: 'Accountant ka?<br><b>Ilang Excel file pa?</b>',
+      files: ['Client A books FINAL.xlsx', 'VAT Q3 final-FINAL2.xlsx', 'Payroll new new.xlsx', 'DelaCruz 2307 (copy).xlsx', 'Depreciation sched v4.xlsx', 'Billing Nov REVISED.xlsx'] },
+    { kind: 'hook', vo: 'Ito na ang Kwenta Ko. Isang app para sa buong practice mo.', cap: 'Isang app para sa<br><b>buong practice mo.</b>', big: ['1', 'app', 'lahat ng client'] },
+    { kind: 'shot', vo: 'Lahat ng client mo, nasa isang dashboard.', cap: 'Lahat ng client,<br><b>isang dashboard.</b>', ...M('m-dashboard', -180, -1450) },
+    { kind: 'shot', vo: 'I-record lang ang sales at gastos. Kusa nang nabubuo ang books, VAT, at withholding tax.', cap: 'I-record ang sales at gastos.<br><b>Kusa ang books at tax.</b>', ...M('m-c-overview', -120, -700) },
+    { kind: 'shot', vo: 'Ang financial statements, trial balance, at general ledger, laging updated.', cap: 'FS, trial balance, GL:<br><b>laging updated.</b>', ...M('m-c-reports', -120, -620) },
+    { kind: 'shot', vo: 'Eight percent o graduated? Kita agad kung alin ang mas mababa ang tax.', cap: '8% o graduated?<br><b>Kita agad ang mas mababa.</b>', ...M('m-calc-ind', -1400, -2300) },
+    { kind: 'shot', vo: 'May worksheet ang bawat B.I.R. form, pati ang D.A.T. files. Kokopyahin mo na lang sa e-B.I.R. Forms.', cap: 'Worksheet ng bawat BIR form,<br><b>pati DAT files.</b>', ...M('m-c-filing', -960, -1900) },
+    { kind: 'shot', vo: 'Kita mo ang lahat ng deadline ng lahat ng client, kaya iwas penalty.', cap: 'Lahat ng deadline.<br><b>Iwas penalty.</b>', ...M('m-deadlines', -180, -900) },
+    { kind: 'shot', kick: '★ PRO', vo: 'Sa Pro plan, may payroll na kasama ang S.S.S., PhilHealth, Pag-IBIG, at withholding tax.', cap: 'Payroll: SSS, PhilHealth,<br><b>Pag-IBIG at tax, kusa.</b>', ...M('m-c-payroll', -500, -1500) },
+    { kind: 'compare', kick: '★ PRO', vo: 'Isang click lang, buo na ang payroll register at payslips. Handa na rin ang sixteen oh one C.', cap: 'Isang click:<br><b>buong payroll register.</b>', note: 'Sample: 6 employees, Nov 2026',
+      rows: [['Gross pay', '₱193,500.00', 1], ['Contributions + tax', '₱21,928.60', 0.11], ['Net pay', '₱171,571.40', 0.89, 'ready']] },
+    { kind: 'shot', kick: '★ PRO', vo: 'Fixed assets na may awtomatikong depreciation bawat buwan.', cap: 'Fixed assets.<br><b>Auto depreciation.</b>', ...M('m-c-assets', -560, -1450) },
+    { kind: 'shot', kick: '★ PRO', vo: 'Work Tracker at month-end checklist, para alam ng buong team kung sino ang gagawa ng ano.', cap: 'Month-end checklist<br><b>para sa buong team.</b>', ...M('m-work', -720, -1600) },
+    { kind: 'shot', kick: '★ PRO', vo: 'At Client Billing, para masingil mo ang mga client mo, may VAT at E.W.T. pa.', cap: 'Singilin ang client:<br><b>SOA in seconds.</b>', ...M('m-fees', -520, -1100) },
+    { kind: 'shot', vo: 'Nakalimutan ang password? Pindutin lang ang Forgot password.', cap: 'Nakalimutan ang password?<br><b>May Forgot password.</b>', ...M('m-login', 0, -60) },
+    { kind: 'shot', vo: 'May six-digit code na ipapadala sa email mo. Kailangan din ito bago mapalitan ang password, kaya ligtas ang account mo.', cap: 'Code sa email.<br><b>Ligtas ang account.</b>', ...M('m-reset', 0, -300) },
+    { kind: 'shot', vo: 'Kahit sa phone, dala mo ang buong opisina.', cap: 'Kahit sa phone,<br><b>dala mo ang opisina.</b>', ...M('m-menu', 0, -700) },
+    { kind: 'chips', vo: 'May bank reconciliation, C.S.V. import, international tax tools, at marami pa.', cap: 'At marami pa…',
+      chips: ['Bank reconciliation', 'CSV import', '1601-C', '2316 summary', 'SLSP & 2307', 'International VAT/GST', 'Team access', 'Activity log', 'Books lock', 'Email OTP security'] },
+    { kind: 'cta', vo: 'Kwenta Ko. Libre para sa tatlong client. Ang Pro, four hundred ninety-nine pesos lang kada buwan. Subukan na ngayon sa kwentako dot magia dot P.H.', cap: 'Libre: <b>3 clients</b><br>Pro: <b>₱499</b>/buwan', btn: 'Subukan nang libre' },
+  ],
+});
+// The same ad without voice (captions + music), until there is an ElevenLabs key with text-to-speech permission
+ADS.push({ ...ADS.find((a) => a.id === 'kwentako-full'), id: 'kwentako-full-silent', title: 'KwentaKo — lahat sa iisang video (walang boses)', silent: true, bpm: 116, music: 0.75 });

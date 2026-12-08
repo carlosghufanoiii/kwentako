@@ -6,6 +6,12 @@ Paalala sa mga claim: libre ang 3 client. Ang Pro ay ₱499 bawat buwan (10 clie
 
 ---
 
+## 0. kwentako-full-silent.mp4 (64 segundo, lahat sa iisang video)
+
+Gamitin ang caption ng #1 sa ibaba, at idagdag ang linyang ito bago ang presyo:
+
+> 🔐 May Forgot password at email code bago mapalitan ang password, kaya ligtas ang account mo at ng mga client mo.
+
 ## 1. hype-lahat.mp4 (53 segundo, lahat ng feature)
 
 **Pangunahing caption (Facebook / Instagram)**

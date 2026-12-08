@@ -7,7 +7,8 @@ import { browser, sleep, ROOT } from './lib.mjs';
 
 const PORT = 4621, base = `http://localhost:${PORT}`;
 const data = fs.mkdtempSync(path.join(os.tmpdir(), 'kk-ads-data-'));
-const app = spawn(process.execPath, ['server.js'], { cwd: path.join(ROOT, '..'), env: { ...process.env, PORT: String(PORT), KWENTAKO_DATA: data }, stdio: 'ignore' });
+const app = spawn(process.execPath, ['server.js'], { cwd: path.join(ROOT, '..'), env: { ...process.env, PORT: String(PORT), KWENTAKO_DATA: data, // a mailbox that is never used, so 'Forgot password?' shows
+  KWENTAKO_SMTP_HOST: '127.0.0.1', KWENTAKO_SMTP_PORT: '9', KWENTAKO_SMTP_USER: 'noreply@example.ph', KWENTAKO_SMTP_PASS: 'unused' }, stdio: 'ignore' });
 const out = path.join(ROOT, 'shots'); fs.mkdirSync(out, { recursive: true });
 for (let i = 0; i < 40; i++) { await sleep(200); try { if ((await fetch(base)).ok) break; } catch {} }
 
@@ -80,6 +81,10 @@ try {
   await nav('dashboard', 900); await b.ev(`document.body.classList.add('nav-open')`); await sleep(500); await shot('m-menu'); await b.ev(`closeNav()`);
   await nav('calc'); await b.ev(`calcSel.calc='ind';render()`); await sleep(400);
   await b.ev(`(()=>{const f=document.querySelector('#cf');f.sales.value=1800000;f.cogs.value=300000;f.expenses.value=250000;f.dispatchEvent(new Event('input'))})()`); await sleep(300); await shot('m-calc-ind');
+  // sign-in with 'Forgot password?', then the screen for the emailed code
+  await b.ev(`fetch('/api/logout',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})`); await b.go(base, 1500);
+  await b.ev(`setAuthMode('login');document.querySelector('#authForm').email.value='maria@example.ph';document.querySelector('#authForm').scrollIntoView({block:'start'});scrollBy(0,-90)`); await sleep(500); await shot('m-login');
+  await b.ev(`setAuthMode('reset','If maria@example.ph has a KwentaKo account, a 6-digit code is on its way to it. It expires in 10 minutes. Check your spam folder too.');const f=document.querySelector('#authForm');f.otp.value='482913';f.password.value='new-password-2026';f.scrollIntoView({block:'start'});scrollBy(0,-90)`); await sleep(500); await shot('m-reset');
   console.log('ERRORS:', b.errors.length ? b.errors.join('\n') : 'none');
 } finally {
   b.close(); app.kill(); await sleep(500); fs.rmSync(data, { recursive: true, force: true });
