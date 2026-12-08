@@ -40,6 +40,10 @@ const STORE = /KwentaKoApp\//.test(navigator.userAgent);
 const storeMsg = (m) => String(m || '').replace('This feature is available on the Pro and Firm plans.', "This feature is not included in your firm's current plan.").replace(/\s*(Delete a client or upgrade|Upgrade)[^.]*\./g, '');
 if (STORE && window.Capacitor && typeof window.Capacitor.nativePromise === 'function') {
   const nat = (plugin, method, opts) => window.Capacitor.nativePromise(plugin, method, opts || {});
+  // the strip behind the clock and battery is dark in both themes (styles.css), so their text is always light
+  Promise.resolve().then(() => nat('StatusBar', 'setStyle', { style: 'DARK' })).catch(() => {});
+  // after the keyboard closes iOS can leave the whole page pushed up; put it back
+  document.addEventListener('focusout', () => setTimeout(() => { if (!/^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || document.body).tagName)) window.scrollTo(0, 0); }, 80));
   // Print buttons open the iOS print sheet (AirPrint, or save / share as PDF); the page's print styles apply
   window.print = () => { nat('KwentaKoPrint', 'print', { name: document.title || 'KwentaKo' }).catch((e) => toast(e.message || 'Printing is not available')).finally(() => window.dispatchEvent(new Event('afterprint'))); };
   // Downloads (CSV, DAT, JSON) are made as blob links; save the file and open the iOS share sheet (Save to Files, Mail, AirDrop)
@@ -257,6 +261,7 @@ function shell() {
   Q('#bnav').innerHTML = BN.map(([h, l]) => `<a href="#/${h}"${h === curHash ? ' class="on"' : ''}>${icon(h)}<span>${l}</span></a>`).join('') +
     `<button id="bnMenu"${BN.some(([h]) => h === curHash) ? '' : ' class="on"'}>${svg('<path d="M4 7h16M4 12h16M4 17h16"/>')}<span>Menu</span></button>`;
   const openNav = () => { document.body.classList.add('nav-open'); const on = Q('#side a.on'); if (on) on.scrollIntoView({ block: 'center' }); };
+  const bnOn = Q('#bnav a.on'); if (bnOn) bnOn.onclick = () => Q('#main').scrollTo({ top: 0, behavior: 'smooth' }); // tapping the page you are on goes back to its top
   Q('#navBtn').onclick = openNav; Q('#bnMenu').onclick = openNav; Q('#sideX').onclick = closeNav;
 }
 function closeNav() { document.body.classList.remove('nav-open'); }
@@ -267,6 +272,7 @@ async function boot() {
   let expired = false; try { expired = sessionStorage.kk_expired === '1'; delete sessionStorage.kk_expired; } catch { /* private mode */ }
   try { await refreshMe(); } catch { S.me = null; }
   Q('#landing').hidden = !!S.me; Q('#app').hidden = !S.me;
+  document.documentElement.classList.toggle('lock', STORE || !!S.me); // signed in: the bars stay put and only the page between them scrolls (styles.css)
   if (S.me) return render();
   if (!setupCaptcha.started) { setupCaptcha.started = true; setupCaptcha(); }
   // signed out in the middle of work: show the sign-in form, not the sign-up form

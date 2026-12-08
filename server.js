@@ -453,6 +453,18 @@ function route(method, pattern, handler, opts = {}) {
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json', '.mp4': 'video/mp4', '.jpg': 'image/jpeg', '.txt': 'text/plain; charset=utf-8', '.xml': 'application/xml; charset=utf-8' };
 const PUBLIC = path.join(__dirname, 'public');
 const { pipeline } = require('node:stream');
+// Browsers and the CDN keep styles.css and the scripts for hours. Every page is sent naming them with a short hash of the
+// file (/app.js?v=1a2b3c4d), so the address changes when the file does and nobody runs a new page with old styles or code.
+const stamps = new Map();
+function stamp(name) {
+  const f = path.join(PUBLIC, name); let st;
+  try { st = fs.statSync(f); } catch { return ''; }
+  const key = st.mtimeMs + ':' + st.size, hit = stamps.get(name);
+  if (hit && hit.key === key) return hit.v;
+  const v = crypto.createHash('sha256').update(fs.readFileSync(f)).digest('hex').slice(0, 8);
+  stamps.set(name, { key, v }); return v;
+}
+const stampHtml = (html) => html.replace(/\b(href|src)="\/(styles\.css|app\.js|tax\.js|calc\.js)"/g, (m, attr, name) => { const v = stamp(name); return v ? `${attr}="/${name}?v=${v}"` : m; });
 function serveStatic(req, res, pathname) {
   let rel;
   try { rel = decodeURIComponent(pathname); } catch { res.writeHead(400, { 'Content-Type': 'text/plain' }); return res.end('Bad request'); }
@@ -466,6 +478,14 @@ function serveStatic(req, res, pathname) {
     if (!err && st.isDirectory() && /^(\/[a-z0-9-]+)+$/.test(dir)) { res.writeHead(301, { Location: dir + '/', 'Cache-Control': 'no-cache' }); return res.end(); }
     if (err || !st.isFile()) { res.writeHead(404, { 'Content-Type': 'text/plain' }); return res.end('Not found'); }
     const head = { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff', 'Accept-Ranges': 'bytes' };
+    if (file.endsWith('.html')) { // a page names its styles and scripts by their content (stampHtml)
+      return fs.readFile(file, 'utf8', (e, html) => {
+        if (e) { res.writeHead(404, { 'Content-Type': 'text/plain' }); return res.end('Not found'); }
+        const body = Buffer.from(stampHtml(html)); delete head['Accept-Ranges'];
+        res.writeHead(200, { ...head, 'Content-Length': body.length });
+        res.end(req.method === 'HEAD' ? undefined : body);
+      });
+    }
     const m = /^bytes=([0-9]*)-([0-9]*)$/.exec(req.headers.range || '');
     if (m && (m[1] || m[2])) {
       const start = m[1] ? Number(m[1]) : Math.max(0, st.size - Number(m[2])), end = m[1] && m[2] ? Math.min(Number(m[2]), st.size - 1) : st.size - 1;
