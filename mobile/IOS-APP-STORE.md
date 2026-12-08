@@ -5,7 +5,7 @@ Nasa folder na ito ang iOS app ng KwentaKo, na ginawa gamit ang Capacitor. Ang a
 - **Hindi na kailangang mag-upload ulit** kapag may update sa website. Kusa nang lumalabas sa app ang mga pagbabago sa web.
 - Kailangan lang ng bagong build kapag may binago sa `mobile/` (icon, pangalan, native code o bersyon).
 
-Bubuoin ang app sa **Codemagic**, isang cloud Mac na may libreng minutes bawat buwan. Hindi kailangan ng sariling Mac.
+Bubuoin ang app sa **GitHub Actions**, sa cloud Mac ng GitHub. Hindi kailangan ng sariling Mac. Halos lahat ng gawain sa App Store Connect ay ginagawa ng script na `asc.mjs` gamit ang API key ng Apple.
 
 ## Ano ang espesyal sa iOS app
 
@@ -23,44 +23,60 @@ Ang pagtukoy kung nasa iOS app ay nasa `public/app.js`, sa bahaging "inside the 
 
 ## Isang beses lang na setup
 
-### 1. Apple Developer Program ($99 bawat taon)
-1. Pumunta sa https://developer.apple.com/programs/enroll/ at mag-sign in gamit ang Apple ID mo.
-2. Pumili ng **Individual** (pangalan mo ang lalabas bilang seller) o **Organization** (pangalan ng kumpanya, pero kailangan ng D-U-N-S number).
-3. Hintayin ang approval. Karaniwang 1 hanggang 2 araw.
+Tatlong bagay lang ang hindi kayang gawin ng script, dahil kailangan ng sarili mong login sa Apple at GitHub.
 
-### 2. I-register ang Bundle ID
-1. https://developer.apple.com/account/resources/identifiers/list → **+** → **App IDs** → **App**.
-2. Description: `KwentaKo`. Bundle ID: **Explicit**, `ph.magia.kwentako`.
-3. Walang kailangang i-tick na capability. **Continue** → **Register**.
+### 1. Gumawa ng App Store Connect API key (ikaw)
+1. https://appstoreconnect.apple.com → **Users and Access** → **Integrations** → **App Store Connect API** → **Team Keys** → **+**.
+2. Name: `KwentaKo`. Access: **Admin** (kailangan ito para makagawa ng certificate at Bundle ID) → **Generate**.
+3. Kopyahin ang **Issuer ID** (nasa itaas ng listahan) at ang **Key ID**.
+4. I-download ang `AuthKey_XXXXXXXXXX.p8`. **Isang beses lang ito mada-download.** Itago sa folder na wala sa repo, halimbawa `C:\Users\kurai\apple-keys\`. Huwag i-paste ang laman nito sa chat o sa GitHub repo.
 
-### 3. Gumawa ng app record sa App Store Connect
-1. https://appstoreconnect.apple.com → **Apps** → **+** → **New App**.
-2. Platform: **iOS**. Name: `KwentaKo` (kung kinuha na, gamitin ang `KwentaKo: Books & BIR Tax`). Primary language: **English (U.S.)**. Bundle ID: `ph.magia.kwentako`. SKU: `kwentako-ios`. User Access: **Full Access**.
+### 2. I-register ang Bundle ID (script)
+```powershell
+cd C:\Users\kurai\kwentako-fix\mobile
+$env:ASC_KEY_ID = 'ang Key ID'; $env:ASC_ISSUER_ID = 'ang Issuer ID'; $env:ASC_KEY_PATH = 'C:\Users\kurai\apple-keys\AuthKey_XXXXXXXXXX.p8'
+node asc.mjs check     # tingnan kung gumagana ang key
+node asc.mjs bundle    # irerehistro ang ph.magia.kwentako
+```
 
-### 4. App Store Connect API key (para makapag-upload ang Codemagic)
-1. App Store Connect → **Users and Access** → **Integrations** → **App Store Connect API** → **Team Keys** → **+**.
-2. Name: `Codemagic`. Access: **App Manager** → **Generate**.
-3. Isulat ang **Issuer ID** at **Key ID**, at i-download ang `.p8` file. **Isang beses lang ito mada-download**, kaya itago nang maigi. Huwag itong ilagay sa GitHub.
+### 3. Gumawa ng app record (ikaw, isang form lang)
+Hindi pinapayagan ng Apple na gawin ito sa API.
+1. App Store Connect → **Apps** → **+** → **New App**.
+2. Platform: **iOS**. Name: `KwentaKo` (kung kinuha na: `KwentaKo: Books & BIR Tax`). Primary language: **English (U.S.)**. Bundle ID: `ph.magia.kwentako`. SKU: `kwentako-ios`. User Access: **Full Access**.
 
-### 5. Codemagic
-1. https://codemagic.io/signup → **Sign up with GitHub** → piliin ang repo na **kwentako** (bigyan ng access kung private).
-2. **Team settings** → **Integrations** → **Developer Portal** → **Connect**:
-   - App Store Connect API key name: **`KwentaKo ASC`** (dapat eksakto, dahil ito ang nakasulat sa `codemagic.yaml`)
-   - Ilagay ang Issuer ID, Key ID at ang `.p8` file → **Save**.
-3. **Team settings** → **Code signing identities**:
-   - **iOS certificates** → **Generate certificate** → type **Apple Distribution**, gamit ang `KwentaKo ASC`. I-download at itago ang `.p12` at ang password na ibibigay nito.
-   - **iOS provisioning profiles** → **Fetch profiles**. Kung walang lumabas para sa `ph.magia.kwentako`, gumawa muna nito sa https://developer.apple.com/account/resources/profiles/list → **+** → **App Store Connect** → App ID `ph.magia.kwentako` → piliin ang certificate na ginawa ng Codemagic → pangalan `KwentaKo App Store` → **Generate**. Bumalik sa Codemagic at **Fetch profiles** ulit.
+### 4. Ilagay ang key sa GitHub (ikaw, tatlong paste)
+https://github.com/carlosghufanoiii/kwentako → **Settings** → **Secrets and variables** → **Actions** → **New repository secret**:
+
+| Name | Value |
+|---|---|
+| `ASC_KEY_ID` | ang Key ID |
+| `ASC_ISSUER_ID` | ang Issuer ID |
+| `ASC_KEY_P8` | ang buong laman ng `.p8` file (buksan sa Notepad, kopyahin lahat) |
+
+Ang mga secret ay hindi nababasa ng iba, kahit public ang repo.
 
 ---
 
 ## Pag-build at pag-upload (gawin ito sa bawat bagong bersyon)
 
-1. Codemagic → app na **kwentako** → **Start new build**.
-2. Branch: **main**. Workflow: **KwentaKo iOS - App Store** → **Start new build**.
-3. Mga 10 hanggang 20 minuto. Kapag berde na, nasa App Store Connect na ang build. Mga 15 hanggang 30 minuto pa itong "Processing" bago magamit.
-4. Kung pula, buksan ang build log. Ang mga log file ng Xcode ay nasa **Artifacts**.
+1. GitHub → repo → **Actions** → **iOS App Store build** → **Run workflow** → **Run workflow**. (O palitan ang laman ng `mobile/build-request.txt` at i-push; ganoon din ang epekto.)
+2. Mga 15 hanggang 25 minuto. Kapag berde na, nasa App Store Connect na ang build. Mga 15 hanggang 30 minuto pa itong "Processing". Tingnan gamit ang `node asc.mjs builds`.
+3. Kung pula, buksan ang hakbang na pumula at kopyahin ang error.
 
 Bagong bersyon: palitan ang `MARKETING_VERSION = 1.0;` sa `ios/App/App.xcodeproj/project.pbxproj` (dalawang lugar), halimbawa `1.1`. Kusang tumataas ang build number.
+
+Kapalit na daan: may `codemagic.yaml` din sa repo kung mas gusto ang Codemagic kaysa GitHub Actions.
+
+## Ang listing, sa isang utos
+
+```powershell
+$env:REVIEW_EMAIL = 'email ng demo account'; $env:REVIEW_PASSWORD = 'password nito'
+$env:CONTACT_FIRST = 'Pangalan'; $env:CONTACT_LAST = 'Apelyido'; $env:CONTACT_PHONE = '+639XXXXXXXXX'; $env:CONTACT_EMAIL = 'email mo'
+node asc.mjs listing   # category, age rating, presyo (Free), description, keywords, 6 na screenshot, review details
+node asc.mjs submit    # ikakabit ang pinakabagong build at isusumite sa App Review
+```
+
+Ang natitirang mano-mano sa App Store Connect: ang mga sagot sa **App Privacy** (nasa ibaba ang mga sagot; walang API para dito).
 
 ### Subukan muna sa iPhone mo (TestFlight)
 App Store Connect → app → **TestFlight** → **Internal Testing** → **+** → idagdag ang sarili mo. I-install ang **TestFlight** app sa iPhone, tapos buksan ang invite. Subukan ang sign in, Forgot password, Print, Export CSV at ang walang internet (airplane mode).
@@ -116,7 +132,7 @@ Nasa `store/` ang mga handang file:
 3. Notes (kopyahin):
 > KwentaKo is a professional accounting tool for accountants in the Philippines. Sign in with the demo account above; it has a sample client with books, reports and BIR tax worksheets. Printing uses the iOS print sheet; exports open the share sheet. Accounts can be deleted in the app under Menu > Team > Delete firm account. The app offers no purchases; firms that subscribe do so outside the app, and the app contains no prices, purchase buttons or links to buy.
 
-Pagkatapos: **Add for Review** → **Submit to App Review**. Karaniwang 1 hanggang 3 araw ang review.
+Pagkatapos: `node asc.mjs submit`, o sa App Store Connect: **Add for Review** → **Submit to App Review**. Karaniwang 1 hanggang 3 araw ang review.
 
 ---
 
@@ -135,6 +151,8 @@ Pagkatapos: **Add for Review** → **Submit to App Review**. Karaniwang 1 hangga
 | `ios/` | Ang Xcode project; ang native print plugin ay nasa `ios/App/App/CapacitorView.swift` |
 | `make-icons.mjs`, `flatten-png.ps1` | Gumagawa ng icon at splash mula sa `public/logo.svg` |
 | `store-shots.mjs` | Gumagawa ng App Store screenshots |
-| `../codemagic.yaml` | Ang build sa Codemagic |
+| `asc.mjs` | App Store Connect sa command line: Bundle ID, listing, screenshots, submit |
+| `../.github/workflows/ios.yml` | Ang build sa GitHub Actions (cloud Mac) |
+| `../codemagic.yaml` | Kapalit na build sa Codemagic |
 
-Sa Windows, palaging may lalabas na symlink error sa `npx cap sync ios`. Normal iyon; sa Codemagic (Mac) ito tumatakbo nang buo.
+Sa Windows, palaging may lalabas na symlink error sa `npx cap sync ios`. Normal iyon; sa cloud Mac ito tumatakbo nang buo.

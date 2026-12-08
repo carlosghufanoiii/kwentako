@@ -1,0 +1,101 @@
+# Builds the KwentaKo iOS app (mobile/) on a GitHub macOS runner and uploads it to App Store Connect.
+# Signing is automatic with the App Store Connect API key (Xcode creates the certificate and profile).
+# Repository secrets needed (Settings > Secrets and variables > Actions): ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8
+# (the whole text of the AuthKey_XXXX.p8 file). Without them the build steps are skipped.
+name: iOS App Store build
+
+# Runs only when asked: the "Run workflow" button, or a push that changes mobile/build-request.txt.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['mobile/build-request.txt']
+
+concurrency:
+  group: ios-build
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+      TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+    steps:
+      - name: Secrets present?
+        run: |
+          if [ -z "$ASC_KEY_ID" ] || [ -z "$ASC_ISSUER_ID" ] || [ -z "$ASC_KEY_P8" ]; then
+            echo "::notice::App Store Connect secrets are not set yet; skipping the iOS build."
+          fi
+
+      - uses: actions/checkout@v4
+        if: env.ASC_KEY_ID != ''
+
+      - uses: actions/setup-node@v4
+        if: env.ASC_KEY_ID != ''
+        with:
+          node-version: 24
+
+      - name: Use the newest Xcode on the runner
+        if: env.ASC_KEY_ID != ''
+        run: |
+          XC=$(ls -d /Applications/Xcode_*.app | grep -v beta | sort -V | tail -1)
+          sudo xcode-select -s "$XC"
+          xcodebuild -version
+
+      - name: Install Capacitor and sync the iOS project
+        if: env.ASC_KEY_ID != ''
+        working-directory: mobile
+        run: |
+          npm ci
+          npx cap sync ios
+
+      - name: API key and team
+        if: env.ASC_KEY_ID != ''
+        run: |
+          mkdir -p "$HOME/private_keys"
+          printf '%s\n' "$ASC_KEY_P8" > "$HOME/private_keys/AuthKey_$ASC_KEY_ID.p8"
+          if [ -z "$TEAM_ID" ]; then
+            # the team ID is the prefix Apple gives the bundle ID; read it with the same key
+            TEAM_ID=$(ASC_KEY_PATH="$HOME/private_keys/AuthKey_$ASC_KEY_ID.p8" node mobile/asc.mjs check | sed -n 's/.*team ID \([A-Z0-9]*\).*/\1/p')
+          fi
+          [ -n "$TEAM_ID" ] || { echo "::error::Team ID not found. Run 'node asc.mjs bundle' first, or set the APPLE_TEAM_ID repository variable."; exit 1; }
+          echo "TEAM_ID=$TEAM_ID" >> "$GITHUB_ENV"
+
+      # Archived unsigned: signing an archive needs a development profile, which needs a registered iPhone.
+      # The export step below signs it for the App Store (Xcode makes the certificate and profile with the API key).
+      - name: Archive
+        if: env.ASC_KEY_ID != ''
+        run: |
+          xcodebuild archive \
+            -project mobile/ios/App/App.xcodeproj -scheme App -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/App.xcarchive" \
+            DEVELOPMENT_TEAM="$TEAM_ID" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            CURRENT_PROJECT_VERSION="${{ github.run_number }}"
+
+      - name: Sign and upload to App Store Connect
+        if: env.ASC_KEY_ID != ''
+        run: |
+          cat > "$RUNNER_TEMP/export.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>teamID</key><string>$TEAM_ID</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+          </dict></plist>
+          EOF
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/App.xcarchive" -exportOptionsPlist "$RUNNER_TEMP/export.plist" \
+            -exportPath "$RUNNER_TEMP/export" -allowProvisioningUpdates \
+            -authenticationKeyPath "$HOME/private_keys/AuthKey_$ASC_KEY_ID.p8" \
+            -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+
+      - name: Remove the key
+        if: always()
+        run: rm -rf "$HOME/private_keys"
