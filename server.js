@@ -2088,7 +2088,8 @@ function newOtp(key) {
   run('INSERT INTO otps(key,code,expires,tries) VALUES(?,?,?,0) ON CONFLICT(key) DO UPDATE SET code=excluded.code, expires=excluded.expires, tries=0', key, sha(key + ':' + code), new Date(Date.now() + 10 * 60000).toISOString());
   return code;
 }
-function useOtp(key, code) {
+// keep: check the code (wrong tries still count) but leave it for one more step; the caller deletes it
+function useOtp(key, code, keep) {
   const o = get('SELECT * FROM otps WHERE key=?', key), c = String(code ?? '').replace(/\s/g, '');
   if (!o || o.expires < now()) bad('The code has expired or was not requested. Ask for a new code.');
   if (o.tries >= 5) bad('Too many wrong codes. Ask for a new code.');
@@ -2096,7 +2097,7 @@ function useOtp(key, code) {
     run('UPDATE otps SET tries=tries+1 WHERE key=?', key);
     bad('The code is wrong. Use the code in the latest email from KwentaKo.');
   }
-  run('DELETE FROM otps WHERE key=?', key);
+  if (!keep) run('DELETE FROM otps WHERE key=?', key);
 }
 // signed in: email a code before the password can be changed
 route('POST', '/api/password/otp', async ({ user }) => {
@@ -2118,8 +2119,10 @@ route('POST', '/api/password/forgot', async ({ body, req }) => {
   if (u && recent('forgot:' + email).length < 3) {
     hit('forgot:' + email);
     const code = newOtp('reset:' + u.id);
-    audit(u, null, 'Asked for a password reset code by email');
-    setImmediate(() => mailCode(u, code, true).catch((e) => console.error('reset code email:', e.message)));
+    setImmediate(() => { // after the reply, so a registered email takes no longer to answer than any other
+      audit(u, null, 'Asked for a password reset code by email');
+      mailCode(u, code, true).catch((e) => console.error('reset code email:', e.message));
+    });
   }
   return { ok: true };
 }, { public: true });
@@ -2127,10 +2130,14 @@ route('POST', '/api/password/reset', async ({ body, req, res }) => {
   const email = str(body.email, 120).toLowerCase(), pw = pwOf(body.password);
   throttle('reset-ip:' + ipKey(clientIp(req)), 20);
   await humanCheck(req, body);
-  const u = get('SELECT * FROM users WHERE email=?', email);
-  if (!u) bad('The code has expired or was not requested. Ask for a new code.');
-  if (pw.length < (u.is_owner ? OWNER_PW : 8)) bad(u.is_owner ? `The platform owner's password must be at least ${OWNER_PW} characters` : 'Password must be at least 8 characters');
-  useOtp('reset:' + u.id, body.otp);
+  // Every failure before a correct code gets the same answer, so this form cannot tell anyone which emails have an
+  // account, or which one is the platform owner's (whose password needs 12+ characters).
+  if (pw.length < 8) bad('Password must be at least 8 characters');
+  const u = get('SELECT * FROM users WHERE email=?', email), same = 'The code is wrong or has expired. Use the code in the latest email from KwentaKo, or ask for a new one.';
+  if (!u) bad(same);
+  try { useOtp('reset:' + u.id, body.otp, true); } catch (e) { if (e instanceof HttpError && e.status === 400) bad(same); throw e; }
+  if (u.is_owner && pw.length < OWNER_PW) bad(`The platform owner's password must be at least ${OWNER_PW} characters`); // only someone with the right code sees this; the code still works
+  run('DELETE FROM otps WHERE key=?', 'reset:' + u.id);
   setPassword(u.id, pw); // ends every other sign-in of this account
   startSession(req, res, u.id); rememberDevice(req, res, u.id);
   knownIps.set(u.id, [clientIp(req)].concat((knownIps.get(u.id) || []).filter((x) => x !== clientIp(req))).slice(0, 5));

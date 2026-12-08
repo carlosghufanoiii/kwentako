@@ -1046,8 +1046,12 @@ async function envCheck() {
   m = await waitMail(3); assert.equal(toOf(m), 'mia@mail.ph'); assert.match(textOf(m), /reset your KwentaKo password/);
   const rs = (body) => H('POST', '/api/password/reset', Object.assign({ email: 'mia@mail.ph' }, body), null, { 'X-Forwarded-For': '10.89.0.3' }, pub2);
   assert.match((await rs({ otp: codeOf(m), password: 'short' })).data.error, /at least 8/);                // checked before the code is used up
-  for (let i = 0; i < 5; i++) assert.match((await rs({ otp: other(codeOf(m)), password: 'reset-pass-789' })).data.error, /code is wrong/);
-  assert.match((await rs({ otp: codeOf(m), password: 'reset-pass-789' })).data.error, /Too many wrong codes/); // five wrong tries and the code is dead
+  const same = (await rs({ otp: other(codeOf(m)), password: 'reset-pass-789' })).data.error;
+  assert.match(same, /code is wrong or has expired/);
+  const stranger = await H('POST', '/api/password/reset', { email: 'nobody@mail.ph', otp: '123456', password: 'reset-pass-789' }, null, { 'X-Forwarded-For': '10.89.0.3' }, pub2);
+  assert.equal(stranger.data.error, same);                                                               // the same answer for an email with no account
+  for (let i = 0; i < 4; i++) assert.equal((await rs({ otp: other(codeOf(m)), password: 'reset-pass-789' })).data.error, same);
+  assert.equal((await rs({ otp: codeOf(m), password: 'reset-pass-789' })).data.error, same);           // five wrong tries and the code is dead
   await fg('mia@mail.ph'); m = await waitMail(4);
   const done = await rs({ otp: codeOf(m), password: 'reset-pass-789' });
   assert.equal(done.status, 200);
@@ -1067,6 +1071,18 @@ async function envCheck() {
   process.env.KWENTAKO_SMTP_PASS = 'wrong-pass';
   const bad = await H('POST', '/api/owner/mail-test', {}, own);
   assert.equal(bad.status, 502); assert.match(bad.data.error, /Sending failed: sign-in to the mail server refused: 535/);
+  process.env.KWENTAKO_SMTP_PASS = 'good-pass';
+  // the owner's 12-character rule shows only to someone holding a right code, and that code still works after it
+  const ownR = await H('POST', '/api/password/forgot', { email: ownEmail }, null, { 'X-Forwarded-For': '10.89.0.4' }, pub2);
+  assert.equal(ownR.status, 200);
+  const ownCode = codeOf(await waitMail(8));
+  const rsO = (body) => H('POST', '/api/password/reset', Object.assign({ email: ownEmail }, body), null, { 'X-Forwarded-For': '10.89.0.5' }, pub2);
+  assert.match((await rsO({ otp: other(ownCode), password: 'short-pw-1' })).data.error, /code is wrong or has expired/); // a stranger learns nothing
+  assert.match((await rsO({ otp: ownCode, password: 'short-pw-1' })).data.error, /at least 12/);
+  assert.equal((await H('GET', '/api/me', null, own)).status, 200);                                     // nothing changed yet
+  const ownDone = await rsO({ otp: ownCode, password: 'owner-reset-pass-2026' });
+  assert.equal(ownDone.status, 200);
+  assert.equal((await H('GET', '/api/me', null, own)).status, 401);                                     // the old owner sign-in ended
   for (const k of ['KWENTAKO_SMTP_HOST', 'KWENTAKO_SMTP_PORT', 'KWENTAKO_SMTP_SECURE', 'KWENTAKO_SMTP_USER', 'KWENTAKO_SMTP_PASS']) delete process.env[k];
   await new Promise((r) => smtp.close(r));
   }
