@@ -1,0 +1,21 @@
+{
+  "name": "kwentako-mobile",
+  "version": "1.0.0",
+  "private": true,
+  "description": "KwentaKo iOS app: a native shell (Capacitor) around https://kwentako.magia.ph",
+  "scripts": {
+    "sync": "cap sync ios",
+    "icons": "node make-icons.mjs"
+  },
+  "dependencies": {
+    "@capacitor/core": "9.1.1",
+    "@capacitor/filesystem": "9.0.0",
+    "@capacitor/ios": "9.1.1",
+    "@capacitor/share": "9.0.2",
+    "@capacitor/splash-screen": "9.0.2",
+    "@capacitor/status-bar": "9.0.2"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "9.1.1"
+  }
+}

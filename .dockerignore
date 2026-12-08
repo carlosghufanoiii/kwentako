@@ -6,3 +6,5 @@ node_modules/
 *.bat
 test.js
 README.md
+mobile/
+codemagic.yaml

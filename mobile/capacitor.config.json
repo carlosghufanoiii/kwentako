@@ -1,0 +1,27 @@
+{
+  "appId": "ph.magia.kwentako",
+  "appName": "KwentaKo",
+  "webDir": "www",
+  "server": {
+    "url": "https://kwentako.magia.ph",
+    "errorPath": "offline.html"
+  },
+  "ios": {
+    "appendUserAgent": "KwentaKoApp/1.0 (iOS)",
+    "contentInset": "never",
+    "backgroundColor": "#0a7d5b",
+    "limitsNavigationsToAppBoundDomains": false
+  },
+  "plugins": {
+    "SplashScreen": {
+      "launchShowDuration": 1200,
+      "launchAutoHide": true,
+      "backgroundColor": "#0a7d5b",
+      "showSpinner": false
+    },
+    "StatusBar": {
+      "overlaysWebView": false,
+      "style": "DEFAULT"
+    }
+  }
+}

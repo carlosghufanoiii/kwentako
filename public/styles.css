@@ -360,3 +360,6 @@ tr.tot td{background:var(--surface-3)}
   body.nav-open{overflow:visible}
   #main{padding-bottom:0!important}
 }
+
+/* inside the KwentaKo iOS app (class set by index.html): no prices, plans or payment links, as the App Store requires */
+.store-app #pricing,.store-app a[href="#pricing"],.store-app a[href^="/tools"],.store-app a[href="#/billing"]{display:none!important}

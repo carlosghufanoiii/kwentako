@@ -33,12 +33,37 @@ window.addEventListener('unhandledrejection', (e) => { const r = e.reason; if (r
 const qs = (o) => '?' + new URLSearchParams(o).toString();
 const C = (p) => `/api/c/${S.cid}${p}`;
 
+/* ---------- inside the KwentaKo iOS app (the Capacitor shell in mobile/) ----------
+   App Store rules: the app shows no prices, plans or payment links; plans are bought on the website only.
+   An iOS web view also cannot print or download files, so those go through native code. */
+const STORE = /KwentaKoApp\//.test(navigator.userAgent);
+const storeMsg = (m) => String(m || '').replace('This feature is available on the Pro and Firm plans.', "This feature is not included in your firm's current plan.").replace(/\s*(Delete a client or upgrade|Upgrade)[^.]*\./g, '');
+if (STORE && window.Capacitor && typeof window.Capacitor.nativePromise === 'function') {
+  const nat = (plugin, method, opts) => window.Capacitor.nativePromise(plugin, method, opts || {});
+  // Print buttons open the iOS print sheet (AirPrint, or save / share as PDF); the page's print styles apply
+  window.print = () => { nat('KwentaKoPrint', 'print', { name: document.title || 'KwentaKo' }).catch((e) => toast(e.message || 'Printing is not available')).finally(() => window.dispatchEvent(new Event('afterprint'))); };
+  // Downloads (CSV, DAT, JSON) are made as blob links; save the file and open the iOS share sheet (Save to Files, Mail, AirDrop)
+  const blobs = new Map(), makeUrl = URL.createObjectURL.bind(URL), click = HTMLAnchorElement.prototype.click;
+  URL.createObjectURL = (o) => { const u = makeUrl(o); if (o instanceof Blob) blobs.set(u, o); return u; };
+  HTMLAnchorElement.prototype.click = function () {
+    const blob = this.download && blobs.get(this.href);
+    if (!blob) return click.call(this);
+    blobs.delete(this.href);
+    const name = this.download.replace(/[\\/:*?"<>|]/g, '_');
+    new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] || ''); r.onerror = () => no(r.error); r.readAsDataURL(blob); })
+      .then((data) => nat('Filesystem', 'writeFile', { path: name, data, directory: 'CACHE' }))
+      .then((w) => nat('Share', 'share', { title: name, files: [w.uri] }))
+      .catch((e) => { if (!/cancel/i.test((e && e.message) || '')) toast('Could not save the file: ' + ((e && e.message) || e)); });
+  };
+}
+
 /* ---------- ui helpers ---------- */
 function toast(msg) { const t = Q('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => (t.hidden = true), 2600); }
 function modal(html, wide) { const b = Q('#modalBox'); b.className = 'modal-box' + (wide ? ' wide' : '') + (wide === 'x' ? ' xw' : ''); b.innerHTML = html; Q('#modal').hidden = false; QA('[data-close]', b).forEach((x) => (x.onclick = closeModal)); return b; }
 function closeModal() { Q('#modal').hidden = true; document.body.classList.remove('print-modal'); }
 Q('#modal').addEventListener('mousedown', (e) => { if (e.target.id === 'modal') closeModal(); });
 function upgradePrompt(msg) {
+  if (STORE) return modal(`<h2>Not included in your plan</h2><p>${esc(storeMsg(msg))}</p><div class="actions"><button class="btn" data-close>OK</button></div>`);
   modal(`<h2>Upgrade needed</h2><p>${esc(msg)}</p><div class="actions"><button class="btn ghost" data-close>Not now</button><button class="btn" id="goBill">See plans</button></div>`);
   Q('#goBill').onclick = () => { closeModal(); location.hash = '#/billing'; };
 }
@@ -209,7 +234,7 @@ function setTheme(t) { document.documentElement.dataset.theme = t; try { localSt
 const icon = (k) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${ICONS[k] || ''}</svg>`;
 function shell() {
   const curHash = location.hash.replace('#/', '') || 'dashboard';
-  const nav = NAV.concat(S.me.user.is_owner ? [['Platform', [['owner', 'Owner Console'], ['leads', 'Leads']]]] : []);
+  const nav = NAV.map(([g, items]) => [g, STORE ? items.filter(([h]) => h !== 'billing') : items]).concat(S.me.user.is_owner ? [['Platform', [['owner', 'Owner Console'], ['leads', 'Leads']]]] : []);
   const p = S.me, lim = p.limits;
   const meter = (used, max) => (max ? `<div class="meter"><i style="width:${Math.min(100, (used / max) * 100)}%"></i></div>` : '');
   const dark = document.documentElement.dataset.theme === 'dark';
@@ -1190,7 +1215,7 @@ const HELP = [
 VIEWS.help = async () => {
   page('Help', '<input id="hq" type="search" placeholder="Search help..." style="width:260px">',
     `<div class="info">Short answers to the most common questions. Figures in KwentaKo are computed from published BIR, SSS, PhilHealth and Pag-IBIG rates; review them before filing.</div>
-    <div id="hlist">${HELP.map(([sec, items]) => `<div class="hsec"><h2>${sec}</h2>${items.map(([q, a]) => `<details class="faq"><summary>${q}</summary><div class="faq-a">${a}</div></details>`).join('')}</div>`).join('')}</div>
+    <div id="hlist">${HELP.map(([sec, items]) => [sec, STORE ? items.filter(([q]) => !/upgrade/i.test(q)) : items]).map(([sec, items]) => `<div class="hsec"><h2>${sec}</h2>${items.map(([q, a]) => `<details class="faq"><summary>${q}</summary><div class="faq-a">${a}</div></details>`).join('')}</div>`).join('')}</div>
     <div class="card empty" id="hnone" hidden>No help topic matches that search.</div>`);
   Q('#hq').oninput = (e) => {
     const t = e.target.value.trim().toLowerCase(); let any = false;
@@ -1260,6 +1285,7 @@ function bindTeamExtras(users) {
 
 /* ---------- billing, team, owner ---------- */
 VIEWS.billing = async () => {
+  if (STORE) return page('My Plan', '', `<div class="info">Current plan: <b>${esc(S.me.firm.plan_name)}</b>${S.me.firm.plan_expires ? ` · active until ${esc(S.me.firm.plan_expires)}` : ''} · ${S.me.usage.clients} client(s), ${S.me.usage.users} user(s), ${S.me.usage.tx} transaction(s) this month</div>`);
   // back from Ganap's payment page: ask whether the payment went through (the webhook may not have arrived yet)
   let back = false; try { back = sessionStorage.kk_ganap === '1'; delete sessionStorage.kk_ganap; } catch { /* private mode */ }
   if (back) {

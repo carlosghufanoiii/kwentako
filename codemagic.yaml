@@ -1,0 +1,35 @@
+# Builds the KwentaKo iOS app (mobile/) on a Codemagic cloud Mac and uploads it to App Store Connect.
+# Setup steps (Filipino): mobile/IOS-APP-STORE.md
+workflows:
+  ios-appstore:
+    name: KwentaKo iOS - App Store
+    instance_type: mac_mini_m2
+    max_build_duration: 45
+    integrations:
+      app_store_connect: KwentaKo ASC # the App Store Connect API key's name in Codemagic (Team settings > Integrations)
+    environment:
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: ph.magia.kwentako
+      node: 24
+      xcode: latest
+    scripts:
+      - name: Install Capacitor
+        script: cd mobile && npm ci
+      - name: Copy web assets and native plugins into the Xcode project
+        script: cd mobile && npx cap sync ios
+      - name: Use the App Store signing profile
+        script: xcode-project use-profiles
+      - name: Build the .ipa
+        script: |
+          xcode-project build-ipa \
+            --project mobile/ios/App/App.xcodeproj \
+            --scheme App \
+            --archive-xcargs "CURRENT_PROJECT_VERSION=$BUILD_NUMBER"
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: false
