@@ -68,7 +68,12 @@ jobs:
         if: env.ASC_KEY_ID != ''
         run: |
           mkdir -p "$HOME/private_keys"
-          printf '%s\n' "$ASC_KEY_P8" > "$HOME/private_keys/AuthKey_$ASC_KEY_ID.p8"
+          printf '%s\n' "$ASC_KEY_P8" | tr -d '\r' > "$HOME/private_keys/AuthKey_$ASC_KEY_ID.p8"
+          if ! ASC_KEY_PATH="$HOME/private_keys/AuthKey_$ASC_KEY_ID.p8" node mobile/asc.mjs check > "$RUNNER_TEMP/0-key.log" 2>&1; then
+            echo "::error::Apple did not accept the API key: $(grep -m1 -E 'Error|->' "$RUNNER_TEMP/0-key.log" | cut -c1-300)"
+            exit 1
+          fi
+          grep -m1 "Bundle ID" "$RUNNER_TEMP/0-key.log"
           if [ -z "$TEAM_ID" ]; then
             # the team ID is the prefix Apple gives the bundle ID; read it with the same key
             TEAM_ID=$(ASC_KEY_PATH="$HOME/private_keys/AuthKey_$ASC_KEY_ID.p8" node mobile/asc.mjs check | sed -n 's/.*team ID \([A-Z0-9]*\).*/\1/p')
@@ -88,7 +93,7 @@ jobs:
             DEVELOPMENT_TEAM="$TEAM_ID" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
             CURRENT_PROJECT_VERSION="${{ github.run_number }}" 2>&1 | tee "$RUNNER_TEMP/3-archive.log"
 
-      - name: Sign and upload to App Store Connect
+      - name: Sign for the App Store
         if: env.ASC_KEY_ID != ''
         run: |
           cat > "$RUNNER_TEMP/export.plist" <<EOF
@@ -96,7 +101,7 @@ jobs:
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0"><dict>
             <key>method</key><string>app-store-connect</string>
-            <key>destination</key><string>upload</string>
+            <key>destination</key><string>export</string>
             <key>teamID</key><string>$TEAM_ID</string>
             <key>signingStyle</key><string>automatic</string>
             <key>manageAppVersionAndBuildNumber</key><false/>
@@ -107,15 +112,33 @@ jobs:
             -archivePath "$RUNNER_TEMP/App.xcarchive" -exportOptionsPlist "$RUNNER_TEMP/export.plist" \
             -exportPath "$RUNNER_TEMP/export" -allowProvisioningUpdates \
             -authenticationKeyPath "$HOME/private_keys/AuthKey_$ASC_KEY_ID.p8" \
-            -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" 2>&1 | tee "$RUNNER_TEMP/4-upload.log"
+            -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" 2>&1 | tee "$RUNNER_TEMP/4-sign.log"
+          ls -la "$RUNNER_TEMP/export"
+
+      - name: Upload to App Store Connect
+        if: env.ASC_KEY_ID != ''
+        run: |
+          set -o pipefail
+          IPA=$(ls "$RUNNER_TEMP"/export/*.ipa | head -1)
+          xcrun altool --upload-app -f "$IPA" -t ios --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID" 2>&1 | tee "$RUNNER_TEMP/5-upload.log"
 
       # The error lines become annotations on the run, readable without opening the full log.
       - name: Show the errors
         if: failure()
         run: |
-          for f in "$RUNNER_TEMP"/[1-4]-*.log; do
+          for f in "$RUNNER_TEMP"/[1-5]-*.log; do
             [ -f "$f" ] || continue
-            grep -E 'error:|error :|Error:|\[error\]|BUILD FAILED|ARCHIVE FAILED|EXPORT FAILED' "$f" | awk '!seen[$0]++' | head -9 | while IFS= read -r l; do
+            grep -E 'error:|error :|Error:|ERROR|\[error\]|BUILD FAILED|ARCHIVE FAILED|EXPORT FAILED' "$f" | awk '!seen[$0]++' | head -9 | while IFS= read -r l; do
+              echo "::error title=$(basename "$f")::${l:0:900}"
+            done
+          done
+
+      # Xcode writes the real reason for a failed export into its distribution logs
+      - name: Show the signing details
+        if: failure()
+        run: |
+          find /var/folders "$RUNNER_TEMP" -name 'IDEDistribution.*.log' 2>/dev/null | while IFS= read -r f; do
+            grep -iE 'error|denied|forbidden|not authorized|no account|certificate|profile' "$f" | awk '!seen[$0]++' | tail -9 | while IFS= read -r l; do
               echo "::error title=$(basename "$f")::${l:0:900}"
             done
           done
