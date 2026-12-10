@@ -1168,6 +1168,32 @@ async function envCheck() {
   t('free public calculators: every page is complete and linked, figures match the tax engine, folders redirect safely');
   publicServer.close();
 
+  // scan a receipt: the text read from a photo becomes the fields of a purchase (public/receipt.js); figures are only ever read, never made up
+  {
+    const R = require('./public/receipt.js'), opts = { today: '2026-12-10', ownTin: '123-456-789-00000', suppliers: ['Mabuhay Hardware'] };
+    const or = R.parse(['MABUHAY HARDWARE AND CONSTRUCTION SUPPLY', '123 Rizal Ave., Angono, Rizal', 'VAT REG TIN: 234-567-891-000', 'OFFICIAL RECEIPT', 'OR No. 004512   Date: 12/08/2026', 'Sold to: Dela Cruz Trading', 'TIN: 123-456-789-00000',
+      '2 Cement 40kg @ 280.00   560.00', '5 Deformed bar 10mm @ 138.00  690.00', 'VATable Sales   1,116.07', 'VAT-Exempt Sales   0.00', 'Zero-Rated Sales 0.00', 'VAT Amount (12%)   133.93', 'TOTAL AMOUNT DUE   1,250.00', 'Cash 1,500.00', 'Change 250.00'].join('\n'), opts);
+    assert.deepEqual([or.supplier, or.tin, or.date, or.ref_no, or.amount, or.vat, or.vat_class, or.amount_guess, or.missing.length],
+      ['Mabuhay Hardware', '234-567-891-000', '2026-12-08', '004512', 1250, 133.93, 'vatable', false, 0]);          // the supplier already in the books, the seller's TIN (not the buyer's), the total (not the cash handed over)
+    const nonvat = R.parse(['Aling Nena Sari-Sari Store', 'NON-VAT REG TIN 345 678 912 000', 'Sales Invoice No: 0123', 'December 9, 2026', 'Bond paper  250.00', 'Ballpen  75.00', 'SUBTOTAL 325.00', 'T0TAL   325.00'].join('\n'), opts);
+    assert.deepEqual([nonvat.supplier, nonvat.tin, nonvat.date, nonvat.ref_no, nonvat.amount, nonvat.vat, nonvat.vat_class], ['Aling Nena Sari-Sari Store', '345-678-912-000', '2026-12-09', '0123', 325, null, 'nonvat']); // a misread "TOTAL" still counts
+    const fuel = R.parse(['PETRON CORPORATION', 'VAT REG TIN 000-168-801-00123', '09-Dec-2026 14:22', 'XCS Unleaded 18.52 L   1,150.09', 'VAT 12%  123.22', 'Cash Tendered 1,200.00', 'Change 49.91'].join('\n'), opts);
+    assert.deepEqual([fuel.amount, fuel.amount_guess, fuel.vat, fuel.date, fuel.account_hint], [1150.09, true, 123.22, '2026-12-09', 'Transportation']); // no "total" line: the largest amount that is not cash or change, and it says so
+    // what cannot be read is reported, not invented
+    const blank = R.parse('~~ |||\nxx', opts);
+    assert.deepEqual([blank.amount, blank.date, blank.supplier, blank.vat_class], [null, null, null, null]); assert.deepEqual(blank.missing, ['supplier', 'date', 'total amount', 'VAT type']);
+    assert.equal(R.parse('ABC STORE\nDate: 12/25/2026\nTOTAL 100.00', opts).date, null);                                   // a date after today was misread
+    assert.equal(R.parse('ABC STORE\nDate: 25/11/2026\nTOTAL 100.00', opts).date, '2026-11-25');                           // day first when the first number cannot be a month
+    assert.deepEqual(R.moneyIn('2 150.00  300.00'), [150, 300]);                                                             // a quantity is not part of the price
+    assert.equal(R.parse('ABC STORE\nVAT 12% 50.00\nTOTAL 100.00', opts).vat, null);                                        // VAT that does not agree with the total is dropped
+    assert.equal(R.findTin(['TIN: 123-456-789-00000', 'VAT REG TIN 234567891000'], '123-456-789-00000'), '234-567-891-000');
+    // the page loads the reader, and the OCR files it starts on first use are all in place
+    const idx = fs.readFileSync(path.join(__dirname, 'public', 'index.html'), 'utf8');
+    assert.ok(idx.indexOf('src="/receipt.js"') > 0 && idx.indexOf('src="/receipt.js"') < idx.indexOf('src="/app.js"'));
+    for (const v of ['tesseract.min.js', 'worker.min.js', 'tesseract-core-lstm.wasm.js', 'tesseract-core-simd-lstm.wasm.js', 'eng.traineddata.gz']) assert.ok(fs.statSync(path.join(__dirname, 'public', 'vendor', 'tesseract', v)).size > 50000, v);
+  }
+  t('scan a receipt: supplier, TIN, date, number, total and VAT read from the text, nothing invented, reader files in place');
+
   console.log(`\nAll ${n} test groups passed.`);
   server.close(); db.close();
   fs.rmSync(dir, { recursive: true, force: true });

@@ -7,7 +7,7 @@
     "errorPath": "offline.html"
   },
   "ios": {
-    "appendUserAgent": "KwentaKoApp/1.0 (iOS)",
+    "appendUserAgent": "KwentaKoApp/1.0 (iOS; camera)",
     "contentInset": "never",
     "backgroundColor": "#0a7d5b",
     "limitsNavigationsToAppBoundDomains": false

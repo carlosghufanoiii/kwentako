@@ -227,6 +227,7 @@ const ICONS = {
 };
 const svg = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
 const KI = {
+  camera: '<path d="M4 8h3l1.5-2.5h7L17 8h3a1.5 1.5 0 0 1 1.5 1.5v8A1.5 1.5 0 0 1 20 19H4a1.5 1.5 0 0 1-1.5-1.5v-8A1.5 1.5 0 0 1 4 8z"/><circle cx="12" cy="13" r="3.4"/>',
   cash: '<rect x="2.5" y="6" width="19" height="12" rx="2.5"/><circle cx="12" cy="12" r="2.6"/><path d="M6 9.5v5M18 9.5v5"/>', in: '<path d="M12 19V5M6 11l6-6 6 6"/>', out: '<path d="M12 5v14M6 13l6 6 6-6"/>',
   sales: '<path d="M4 20V10M10 20V4M16 20v-8M21 20H3"/>', profit: '<path d="M3 17l6-6 4 4 8-8M15 7h6v6"/>', alert: '<path d="M12 4 2.5 20h19z"/><path d="M12 10v4M12 17h.01"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>', star: '<path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/>',
@@ -430,32 +431,132 @@ VIEWS['c/sales'] = async () => {
   QA('[data-pay]').forEach((b) => (b.onclick = () => payForm('sale', rows.find((r) => r.id == b.dataset.pay))));
   QA('[data-del]').forEach((b) => (b.onclick = async () => { if (confirm('Delete this sale and its journal entries?')) { try { await api('DELETE', C('/sales/' + b.dataset.del)); render(); } catch (err) { toast(err.message); } } }));
 };
+/* The purchase form. values fills it in; scan is what Receipt.parse read from a photo (see scanReceipt). */
+function purchaseForm(values = {}, scan) {
+  const fields = [
+    { k: 'date', label: 'Date', type: 'date', def: today(), req: true }, { k: 'ref_no', label: 'Invoice / OR no.' },
+    { k: 'contact_name', label: 'Supplier', type: 'list', options: names('supplier') }, { k: 'contact_tin', label: 'Supplier TIN (if new)' },
+    { k: 'description', label: 'Description', full: true },
+    { k: 'account_id', label: 'Expense / asset account', type: 'select', options: acctOpts((a) => a.type === 'expense' || (a.type === 'asset' && !a.system_key)), def: (S.accounts.find((a) => a.code === '6900') || {}).id },
+    { k: 'category', label: 'Purchase type', type: 'select', options: [['goods', 'Goods'], ['services', 'Services'], ['capital', 'Capital goods']] },
+    { k: 'vat_class', label: 'Supplier ' + taxName(), type: 'select', options: isIntl() ? [['vatable', `Charged ${taxName()} (${taxRate()}%)`], ['nonvat', `No ${taxName()} charged`], ['zero', 'Zero-rated'], ['exempt', 'Exempt']] : [['vatable', 'VAT-registered (12%)'], ['nonvat', 'Non-VAT supplier'], ['zero', 'Zero-rated'], ['exempt', 'VAT-exempt']] },
+    { k: 'amount', label: 'Amount', type: 'number', req: true }, { k: 'inclusive', label: `Amount is ${taxName()}-inclusive`, type: 'checkbox', def: true },
+    isIntl() ? N('wh_rate', 'Withholding tax to deduct (%)', 0, { full: true, hint: 'Computed on the amount net of sales tax. Leave 0 if none.' }) : { k: 'atc', label: 'Expanded withholding tax', type: 'select', full: true, options: atcList().map((a) => [a.code, a.code ? `${a.code} · ${a.rate}% · ${a.desc.slice(0, 95)}` : a.desc]), hint: S.ebir && S.ebir.atc.length ? `${S.ebir.atc.length} ATCs for BIR Form 1601-EQ, read from eBIRForms.` : '' },
+    { k: 'terms', label: 'Terms', type: 'select', options: [['cash', 'Paid now'], ['credit', 'On account (payable)']] },
+    { k: 'cash_account_id', label: 'Paid from', type: 'select', options: cashOpts() }];
+const form = openForm({ title: scan ? 'Expense from the receipt' : 'New purchase / expense', submit: 'Post', fields, values,
+    onSubmit: async (v) => { if (isIntl()) { v.ewt_rate = v.wh_rate; v.atc = v.wh_rate ? 'WHT' : ''; } else v.ewt_rate = (atcList().find((a) => a.code === v.atc) || { rate: 0 }).rate;
+      await api('POST', C('/purchases'), v); await refreshMe(); render(); toast('Posted'); } });
+  // what the entry comes to, as the server will compute it (split() in server.js), shown while typing
+  const line = document.createElement('div'); line.className = 'calcline'; Q('.err', form).before(line);
+  const sums = () => {
+    const c = Math.round((Number(form.amount.value) || 0) * 100), rate = taxRate(), vatable = form.vat_class.value === 'vatable' && rate > 0;
+    let net = c, vat = 0, gross = c;
+    if (vatable) { if (form.inclusive.checked) { net = Math.round(c / (1 + rate / 100)); vat = c - net; } else { vat = Math.round(c * rate / 100); gross = c + vat; } }
+    const er = isIntl() ? Number(form.wh_rate.value) || 0 : (atcList().find((x) => x.code === form.atc.value) || { rate: 0 }).rate, ewt = Math.round(net * Math.min(100, Math.max(0, er)) / 100);
+    const p = (n) => cur() + peso(n / 100), own = (client() || {}).tax_type === 'vat' || isIntl();
+    line.innerHTML = c > 0 ? `<span>Net <b>${p(net)}</b></span><span>${own ? 'Input ' + taxName() : taxName() + ' in the price (part of cost)'} <b>${p(vat)}</b></span><span>Total <b>${p(gross)}</b></span>${ewt ? `<span>${isIntl() ? 'Withheld' : 'EWT'} <b>${p(ewt)}</b></span><span>To pay <b>${p(gross - ewt)}</b></span>` : ''}` : '';
+  };
+  form.addEventListener('input', sums); form.addEventListener('change', sums); sums();
+  if (scan) {
+    const note = document.createElement('div'); note.className = 'info scan-note';
+    const bits = [];
+    if (scan.missing.length) bits.push('Could not read: <b>' + esc(scan.missing.join(', ')) + '</b>.');
+    if (scan.amount_guess) bits.push('No "total" line was found, so the largest amount on the receipt was taken.');
+    if (scan.vat) bits.push(esc(taxName()) + ' printed on the receipt: <b>' + cur() + peso(scan.vat) + '</b>.');
+    note.innerHTML = '<b>Read from the photo.</b> Check each field against the receipt before you post. ' + bits.join(' ') +
+      `<details><summary>Text read from the receipt</summary><pre>${esc(scan.text)}</pre></details>`;
+    Q('h2', form).after(note);
+  }
+  return form;
+}
+
+/* ---------- Scan a receipt ----------
+   The photo is read on the device itself (public/vendor/tesseract, public/receipt.js); it is not uploaded or kept.
+   The first iOS build has no camera permission, so the app shows the button only from the build that says "camera". */
+const CAN_SCAN = !STORE || /KwentaKoApp\/[^)]*camera/.test(navigator.userAgent);
+let ocrWorker = null;
+function loadOcr() {
+  if (ocrWorker) return ocrWorker;
+  const base = location.origin + '/vendor/tesseract';
+  ocrWorker = new Promise((resolve, reject) => {
+    const el = document.createElement('script'); el.src = base + '/tesseract.min.js';
+    el.onload = resolve; el.onerror = () => reject(new Error('The receipt reader could not be loaded. Check your connection and try again.'));
+    document.head.appendChild(el);
+  }).then(() => window.Tesseract.createWorker('eng', 1, { workerPath: base + '/worker.min.js', corePath: base, langPath: base, logger: (m) => loadOcr.log && loadOcr.log(m) }))
+    .then(async (w) => { await w.setParameters({ tessedit_pageseg_mode: '6', preserve_interword_spaces: '1' }); return w; }); // 6: one block of text, so a label and its amount stay on one line
+  ocrWorker.catch(() => { ocrWorker = null; });
+  return ocrWorker;
+}
+// The photo as the reader likes it: upright, about 2000 pixels on its long side, grey, with the contrast stretched
+async function receiptCanvas(file) {
+  let img = null;
+  if (window.createImageBitmap) img = await createImageBitmap(file, { imageOrientation: 'from-image' }).catch(() => null);
+  if (!img) img = await new Promise((resolve, reject) => { const im = new Image(); im.onload = () => resolve(im); im.onerror = () => reject(new Error('That file is not a picture the browser can open.')); im.src = URL.createObjectURL(file); });
+  const long = Math.max(img.width, img.height), k = long > 2200 ? 2200 / long : long < 1200 ? Math.min(2, 1400 / long) : 1;
+  const cv = document.createElement('canvas'); cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k);
+  const ctx = cv.getContext('2d', { willReadFrequently: true }); ctx.drawImage(img, 0, 0, cv.width, cv.height);
+  const d = ctx.getImageData(0, 0, cv.width, cv.height), p = d.data, hist = new Uint32Array(256), n = cv.width * cv.height;
+  for (let x = 0; x < p.length; x += 4) { const g = (p[x] * 77 + p[x + 1] * 150 + p[x + 2] * 29) >> 8; p[x] = g; hist[g]++; }
+  let lo = 0, hi = 255, acc = 0;
+  for (; lo < 254 && (acc += hist[lo]) < n * 0.02; lo++);
+  for (acc = 0; hi > lo + 1 && (acc += hist[hi]) < n * 0.02; hi--);
+  const span = Math.max(1, hi - lo);
+  for (let x = 0; x < p.length; x += 4) { const v = Math.max(0, Math.min(255, Math.round((p[x] - lo) * 255 / span))); p[x] = p[x + 1] = p[x + 2] = v; }
+  ctx.putImageData(d, 0, 0);
+  return cv;
+}
+function pickReceipt() {
+  const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*'; inp.hidden = true;
+  inp.onchange = () => { const file = inp.files[0]; inp.remove(); if (file) scanReceipt(file); };
+  document.body.appendChild(inp); inp.click();
+}
+async function scanReceipt(file) {
+  const run = (scanReceipt.run = (scanReceipt.run || 0) + 1);
+  modal(`<h2>Reading the receipt</h2><p id="scanMsg">Getting the reader ready...</p><div class="scanbar"><i id="scanBar"></i></div>
+    <p class="hint">The photo is read on this device. It is not uploaded or kept.${ocrWorker ? '' : ' The first receipt takes longer while the reader loads.'}</p>
+    <div class="actions"><button type="button" class="btn ghost" data-close>Cancel</button></div>`);
+  const live = () => scanReceipt.run === run && !Q('#modal').hidden && !!Q('#scanMsg');
+  const show = (msg, part) => { if (live()) { Q('#scanMsg').textContent = msg; Q('#scanBar').style.width = Math.round(part * 100) + '%'; } };
+  loadOcr.log = (m) => {
+    if (m.status === 'recognizing text') show('Reading the receipt...', 0.4 + 0.6 * (m.progress || 0));
+    else if (/loading|initializ/.test(m.status || '')) show('Getting the reader ready...', 0.05 + 0.3 * (m.progress || 0));
+  };
+  try {
+    const [worker, canvas] = await Promise.all([loadOcr(), receiptCanvas(file)]);
+    if (!live()) return;
+    show('Reading the receipt...', 0.4);
+    const { data } = await worker.recognize(canvas);
+    if (!live()) return;
+    const scan = Receipt.parse(data.text, { today: today(), ownTin: (client() || {}).tin, suppliers: names('supplier') });
+    scan.text = String(data.text || '').trim();
+    if (scan.amount == null && scan.lines < 3) throw new Error('No text could be read from that photo. Lay the receipt flat in good light, fill the frame with it, and try again.');
+    const known = S.contacts.some((k) => k.kind === 'supplier' && k.name === scan.supplier);
+    const acct = scan.account_hint && S.accounts.find((x) => x.type === 'expense' && x.name.toLowerCase().includes(scan.account_hint.toLowerCase()));
+    const v = { date: scan.date || today(), ref_no: scan.ref_no || '', contact_name: scan.supplier || '', contact_tin: known ? '' : scan.tin || '', amount: scan.amount == null ? '' : scan.amount, inclusive: true };
+    if (acct) v.account_id = acct.id;
+    if (scan.vat_class) v.vat_class = scan.vat_class;
+    if (['Utilities', 'Communication', 'Insurance', 'Advertising', 'Repairs'].includes(scan.account_hint)) v.category = 'services';
+    purchaseForm(v, scan);
+  } catch (err) {
+    if (!live()) return;
+    modal(`<h2>The receipt could not be read</h2><p>${esc(err.message || 'Something went wrong while reading the photo.')}</p>
+      <div class="actions"><button type="button" class="btn ghost" data-close>Close</button><button type="button" class="btn ghost" id="scanHand">Enter by hand</button><button type="button" class="btn" id="scanAgain">Try another photo</button></div>`);
+    Q('#scanAgain').onclick = pickReceipt; Q('#scanHand').onclick = () => purchaseForm();
+  }
+}
 VIEWS['c/purchases'] = async () => {
   const rows = await api('GET', C('/purchases') + qs({ from: S.from, to: S.to }));
   const sum = (k) => rows.reduce((s, r) => s + r[k], 0);
-  page('Purchases & Expenses', rangeBar() + tools('purchases') + `<button class="btn ghost small" id="imp">Import CSV</button><button class="btn" id="add">New purchase / expense</button>`,
+  page('Purchases & Expenses', rangeBar() + tools('purchases') + `<button class="btn ghost small" id="imp">Import CSV</button>${CAN_SCAN ? `<button class="btn" id="scan">${svg(KI.camera)}Scan receipt</button>` : ''}<button class="btn" id="add">New purchase / expense</button>`,
     table([{ t: 'Date', f: (r) => esc(r.date) }, { t: 'Ref', f: (r) => esc(r.ref_no) }, { t: 'Supplier', f: (r) => esc(r.contact || '-') }, { t: 'Account', f: (r) => esc(r.account) }, { t: 'Description', f: (r) => esc(r.description) },
       { t: 'Net', n: 1, f: (r) => peso(r.net) }, { t: 'Input ' + taxName(), n: 1, f: (r) => pesoZ(r.input_vat) }, { t: 'Gross', n: 1, f: (r) => peso(r.gross) }, { t: isIntl() ? 'Withheld' : 'EWT', n: 1, f: (r) => (r.ewt ? `${peso(r.ewt)} <span class="muted">${esc(r.atc)}</span>` : '') }, { t: 'Balance', n: 1, f: (r) => pesoZ(r.balance) },
       { t: '', f: (r) => `<span class="noprint">${r.balance > 0 ? `<button class="btn ghost small" data-pay="${r.id}">Pay</button> ` : ''}<button class="btn danger small" data-del="${r.id}">Delete</button></span>` }],
       rows, { empty: 'No purchases or expenses in this period.', foot: `<tr class="total"><td colspan="5">Total</td><td class="n">${peso(sum('net'))}</td><td class="n">${peso(sum('input_vat'))}</td><td class="n">${peso(sum('gross'))}</td><td class="n">${peso(sum('ewt'))}</td><td class="n">${peso(sum('balance'))}</td><td></td></tr>` }));
   bindRange(render);
   Q('#imp').onclick = () => importDialog('purchases');
-  Q('#add').onclick = () => {
-    const form = openForm({ title: 'New purchase / expense', submit: 'Post', fields: [
-      { k: 'date', label: 'Date', type: 'date', def: today(), req: true }, { k: 'ref_no', label: 'Invoice / OR no.' },
-      { k: 'contact_name', label: 'Supplier', type: 'list', options: names('supplier') }, { k: 'contact_tin', label: 'Supplier TIN (if new)' },
-      { k: 'description', label: 'Description', full: true },
-      { k: 'account_id', label: 'Expense / asset account', type: 'select', options: acctOpts((a) => a.type === 'expense' || (a.type === 'asset' && !a.system_key)), def: (S.accounts.find((a) => a.code === '6900') || {}).id },
-      { k: 'category', label: 'Purchase type', type: 'select', options: [['goods', 'Goods'], ['services', 'Services'], ['capital', 'Capital goods']] },
-      { k: 'vat_class', label: 'Supplier ' + taxName(), type: 'select', options: isIntl() ? [['vatable', `Charged ${taxName()} (${taxRate()}%)`], ['nonvat', `No ${taxName()} charged`], ['zero', 'Zero-rated'], ['exempt', 'Exempt']] : [['vatable', 'VAT-registered (12%)'], ['nonvat', 'Non-VAT supplier'], ['zero', 'Zero-rated'], ['exempt', 'VAT-exempt']] },
-      { k: 'amount', label: 'Amount', type: 'number', req: true }, { k: 'inclusive', label: `Amount is ${taxName()}-inclusive`, type: 'checkbox', def: true },
-      isIntl() ? N('wh_rate', 'Withholding tax to deduct (%)', 0, { full: true, hint: 'Computed on the amount net of sales tax. Leave 0 if none.' }) : { k: 'atc', label: 'Expanded withholding tax', type: 'select', full: true, options: atcList().map((a) => [a.code, a.code ? `${a.code} · ${a.rate}% · ${a.desc.slice(0, 95)}` : a.desc]), hint: S.ebir && S.ebir.atc.length ? `${S.ebir.atc.length} ATCs for BIR Form 1601-EQ, read from eBIRForms.` : '' },
-      { k: 'terms', label: 'Terms', type: 'select', options: [['cash', 'Paid now'], ['credit', 'On account (payable)']] },
-      { k: 'cash_account_id', label: 'Paid from', type: 'select', options: cashOpts() }],
-      onSubmit: async (v) => { if (isIntl()) { v.ewt_rate = v.wh_rate; v.atc = v.wh_rate ? 'WHT' : ''; } else v.ewt_rate = (atcList().find((a) => a.code === v.atc) || { rate: 0 }).rate;
-        await api('POST', C('/purchases'), v); await refreshMe(); render(); toast('Posted'); } });
-    return form;
-  };
+  Q('#add').onclick = () => purchaseForm();
+  if (Q('#scan')) Q('#scan').onclick = pickReceipt;
   QA('[data-pay]').forEach((b) => (b.onclick = () => payForm('purchase', rows.find((r) => r.id == b.dataset.pay))));
   QA('[data-del]').forEach((b) => (b.onclick = async () => { if (confirm('Delete this document and its journal entries?')) { try { await api('DELETE', C('/purchases/' + b.dataset.del)); render(); } catch (err) { toast(err.message); } } }));
 };
@@ -1179,6 +1280,7 @@ const HELP = [
     ['What is the fastest way to see how KwentaKo works?', 'On the Dashboard or the Clients page, click <b>Load sample client</b>. It creates a VAT-registered business with a year of sales, purchases and withholding so every report and tax page has figures. Delete it from Clients when you are done.'],
     ['How do I set up a real client?', '<ol><li>Go to <a href="#/clients">Clients</a> and click <b>Add client</b>.</li><li>Enter the registered name, TIN (with branch code), RDO code and address. These go into the BIR files, so type them as they appear on the Certificate of Registration (Form 2303).</li><li>Choose the taxpayer type and business tax: VAT, Non-VAT (3% percentage tax) or the 8% option.</li><li>Tick <b>Has employees</b> and <b>Withholds EWT</b> if they apply. These decide which deadlines are generated.</li></ol>'],
     ['How do I switch between clients?', 'Use the <b>Client</b> box at the top of the screen. Everything under "Client books" in the menu then shows that client.'],
+    ['Can I record an expense from a photo of the receipt?', 'Yes. Open <a href="#/c/purchases">Purchases &amp; Expenses</a> and tap <b>Scan receipt</b>, then take a photo of the receipt or choose one. KwentaKo reads the supplier, TIN, date, receipt number, total and VAT, fills in the form, and shows the net amount, input VAT and total as computed. <b>Check every field against the paper before you post</b>: faded thermal paper, handwriting and crumpled receipts are often misread. Lay the receipt flat in good light and fill the frame with it. The photo is read on your own device; it is not uploaded or stored, so keep the original receipt as BIR requires.'],
     ['How do I enter opening balances?', 'Go to <a href="#/c/journal">Journal &amp; Books</a>, click <b>New journal entry</b>, and post the balances as of the start date: debit the assets, credit the liabilities and capital. Debits and credits must be equal.'],
   ]],
   ['Recording transactions', [

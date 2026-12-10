@@ -467,7 +467,7 @@ function stamp(name) {
   const v = crypto.createHash('sha256').update(fs.readFileSync(f)).digest('hex').slice(0, 8);
   stamps.set(name, { key, v }); return v;
 }
-const stampHtml = (html) => html.replace(/\b(href|src)="\/(styles\.css|app\.js|tax\.js|calc\.js)"/g, (m, attr, name) => { const v = stamp(name); return v ? `${attr}="/${name}?v=${v}"` : m; });
+const stampHtml = (html) => html.replace(/\b(href|src)="\/(styles\.css|app\.js|tax\.js|calc\.js|receipt\.js)"/g, (m, attr, name) => { const v = stamp(name); return v ? `${attr}="/${name}?v=${v}"` : m; });
 function serveStatic(req, res, pathname) {
   let rel;
   try { rel = decodeURIComponent(pathname); } catch { res.writeHead(400, { 'Content-Type': 'text/plain' }); return res.end('Bad request'); }
